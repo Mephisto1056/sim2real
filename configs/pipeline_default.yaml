@@ -1,0 +1,57 @@
+# SimDeliver 默认后道生产、质检门禁与评分配置文件
+
+pipeline:
+  target_coordinate_system: "Z-up"
+  target_unit: "meter"
+  default_target_faces: 5000
+  preview_resolution: [512, 512]
+  preview_views: ["front", "side", "top", "iso"]
+
+coacd:
+  threshold: 0.05
+  max_convex_hull: 32
+  preprocess_mode: "auto"
+  resolution: 2000
+
+qa_gates:
+  geometry:
+    max_faces: 15000
+    max_degenerate_faces: 0
+    max_z_min_offset_m: 0.0001
+    max_non_manifold_ratio: 0.02
+  compatibility:
+    max_missing_textures: 0
+    max_absolute_paths: 0
+    max_linux_case_mismatches: 0
+  collision:
+    max_convex_hulls: 32
+    max_volume_diff_pct: 8.0
+  physics_smoke:
+    sim_steps: 500
+    timestep_s: 0.002
+    max_vel_mps: 5.0
+    min_z_m: -0.02
+  doc_parity:
+    required_hash_match_rate: 1.0
+
+quality_scoring:
+  weights:
+    geometry: 0.25
+    compatibility: 0.20
+    collision: 0.20
+    physics_smoke: 0.25
+    doc_parity: 0.10
+  grade_thresholds:
+    S: 97.0
+    A: 90.0
+    B: 75.0
+
+material_densities_kg_m3:
+  ceramic: 2400.0
+  wood: 650.0
+  oak_wood: 720.0
+  plastic: 1050.0
+  metal: 7850.0
+  aluminum: 2700.0
+  glass: 2500.0
+  default: 1000.0

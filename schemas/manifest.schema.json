@@ -1,0 +1,487 @@
+{
+  "$defs": {
+    "AssetMetadata": {
+      "additionalProperties": false,
+      "description": "Descriptive and topological metadata for the standardized asset.",
+      "properties": {
+        "asset_id": {
+          "minLength": 1,
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "tabletop",
+            "articulated_furniture",
+            "scene",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "is_articulated": {
+          "default": false,
+          "title": "Is Articulated",
+          "type": "boolean"
+        },
+        "coordinate_system": {
+          "default": "Z-up",
+          "enum": [
+            "Z-up",
+            "Y-up"
+          ],
+          "title": "Coordinate System",
+          "type": "string"
+        },
+        "unit": {
+          "default": "meter",
+          "enum": [
+            "meter",
+            "centimeter",
+            "millimeter"
+          ],
+          "title": "Unit",
+          "type": "string"
+        },
+        "bounding_box_m": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bounding Box M",
+          "type": "array"
+        },
+        "visual_faces": {
+          "minimum": 0,
+          "title": "Visual Faces",
+          "type": "integer"
+        },
+        "collision_hulls": {
+          "minimum": 0,
+          "title": "Collision Hulls",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "asset_id",
+        "name",
+        "category",
+        "bounding_box_m",
+        "visual_faces",
+        "collision_hulls"
+      ],
+      "title": "AssetMetadata",
+      "type": "object"
+    },
+    "ExportEntries": {
+      "additionalProperties": false,
+      "description": "Relative entry paths for exported simulation formats and assets.",
+      "properties": {
+        "usd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usd"
+        },
+        "urdf": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Urdf"
+        },
+        "mjcf": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mjcf"
+        },
+        "visual_glb": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Glb"
+        },
+        "visual_obj": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Obj"
+        },
+        "collisions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Collisions",
+          "type": "array"
+        },
+        "textures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Textures",
+          "type": "array"
+        },
+        "previews": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Previews",
+          "type": "object"
+        }
+      },
+      "title": "ExportEntries",
+      "type": "object"
+    },
+    "FileEntry": {
+      "additionalProperties": false,
+      "description": "Single file entry inside a delivery package or version snapshot.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path inside the package.",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "format": {
+          "description": "File format identifier (e.g. usda, urdf, glb).",
+          "minLength": 1,
+          "title": "Format",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "Exact file size in bytes.",
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "format",
+        "size_bytes",
+        "sha256"
+      ],
+      "title": "FileEntry",
+      "type": "object"
+    },
+    "JointSpec": {
+      "additionalProperties": false,
+      "description": "Articulated joint specification bound to the exported simulation models.",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "joint_type": {
+          "enum": [
+            "revolute",
+            "prismatic",
+            "fixed"
+          ],
+          "title": "Joint Type",
+          "type": "string"
+        },
+        "parent_link": {
+          "minLength": 1,
+          "title": "Parent Link",
+          "type": "string"
+        },
+        "child_link": {
+          "minLength": 1,
+          "title": "Child Link",
+          "type": "string"
+        },
+        "axis": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Axis",
+          "type": "array"
+        },
+        "lower_limit": {
+          "title": "Lower Limit",
+          "type": "number"
+        },
+        "upper_limit": {
+          "title": "Upper Limit",
+          "type": "number"
+        },
+        "damping": {
+          "default": 0.5,
+          "minimum": 0.0,
+          "title": "Damping",
+          "type": "number"
+        },
+        "friction": {
+          "default": 0.1,
+          "minimum": 0.0,
+          "title": "Friction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "joint_type",
+        "parent_link",
+        "child_link",
+        "axis",
+        "lower_limit",
+        "upper_limit"
+      ],
+      "title": "JointSpec",
+      "type": "object"
+    },
+    "LineageInfo": {
+      "additionalProperties": false,
+      "description": "Data lineage and reproducibility fingerprint for an asset version.",
+      "properties": {
+        "source_sha256": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Source Sha256",
+          "type": "string"
+        },
+        "parent_semver": {
+          "anyOf": [
+            {
+              "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Semver"
+        },
+        "config_hash": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "toolchain_version": {
+          "minLength": 1,
+          "title": "Toolchain Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_sha256",
+        "config_hash",
+        "toolchain_version"
+      ],
+      "title": "LineageInfo",
+      "type": "object"
+    },
+    "PhysicsSummary": {
+      "additionalProperties": false,
+      "description": "Mass, center of mass, and inertia tensor summary.",
+      "properties": {
+        "total_mass_kg": {
+          "exclusiveMinimum": 0.0,
+          "title": "Total Mass Kg",
+          "type": "number"
+        },
+        "center_of_mass": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Center Of Mass",
+          "type": "array"
+        },
+        "inertia_diagonal": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Inertia Diagonal",
+          "type": "array"
+        },
+        "is_inertia_positive_definite": {
+          "title": "Is Inertia Positive Definite",
+          "type": "boolean"
+        },
+        "material_name": {
+          "default": "default",
+          "minLength": 1,
+          "title": "Material Name",
+          "type": "string"
+        },
+        "density_kg_m3": {
+          "exclusiveMinimum": 0.0,
+          "title": "Density Kg M3",
+          "type": "number"
+        }
+      },
+      "required": [
+        "total_mass_kg",
+        "center_of_mass",
+        "inertia_diagonal",
+        "is_inertia_positive_definite",
+        "density_kg_m3"
+      ],
+      "title": "PhysicsSummary",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level delivery package manifest contract.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "asset_id": {
+      "minLength": 1,
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "version": {
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Version",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "metadata": {
+      "$ref": "#/$defs/AssetMetadata"
+    },
+    "physics": {
+      "$ref": "#/$defs/PhysicsSummary"
+    },
+    "joints": {
+      "items": {
+        "$ref": "#/$defs/JointSpec"
+      },
+      "title": "Joints",
+      "type": "array"
+    },
+    "exports": {
+      "$ref": "#/$defs/ExportEntries"
+    },
+    "lineage": {
+      "$ref": "#/$defs/LineageInfo"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/FileEntry"
+      },
+      "title": "Files",
+      "type": "array"
+    },
+    "total_size_bytes": {
+      "minimum": 0,
+      "title": "Total Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "asset_id",
+    "version",
+    "created_at",
+    "metadata",
+    "physics",
+    "exports",
+    "lineage",
+    "total_size_bytes"
+  ],
+  "title": "Manifest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

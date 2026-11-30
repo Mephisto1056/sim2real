@@ -1,0 +1,17 @@
+profile_id: "mujoco_xml"
+display_name: "MuJoCo (MJCF scene.xml)"
+simulator: "mujoco"
+required_formats:
+  - "mjcf"
+  - "visual_obj"
+  - "collisions"
+  - "previews"
+target_faces: 5000
+max_convex_hulls: 24
+coordinate_system: "Z-up"
+unit: "meter"
+include_textures: true
+include_quality_report: true
+include_schemas: true
+loader_template: "mujoco"
+notes: "MJCF scene.xml with decomposed convex collision meshes and inertia tensors."

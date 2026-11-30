@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simdeliver"
+version = "0.1.0"
+description = "Sim2Real (SimDeliver): Embodied 3D Data Standardization, Quality Reporting & Versioned Warehouse System"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.6,<3.0",
+    "pyyaml>=6.0",
+    "jinja2>=3.1",
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "trimesh>=4.0",
+    "coacd>=1.0",
+    "usd-core>=24.0",
+    "mujoco>=3.1",
+    "pillow>=10.0",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.1",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "jsonschema>=4.21",
+]
+
+[project.scripts]
+simdeliver = "simdeliver.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v"

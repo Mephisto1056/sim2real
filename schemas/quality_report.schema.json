@@ -1,0 +1,587 @@
+{
+  "$defs": {
+    "BeforeAfterComparison": {
+      "additionalProperties": false,
+      "description": "Summary of raw-to-standardized cleaning improvements.",
+      "properties": {
+        "coordinate_system": {
+          "$ref": "#/$defs/CoordinateComparison"
+        },
+        "visual_faces": {
+          "$ref": "#/$defs/FacesComparison"
+        },
+        "floating_components": {
+          "$ref": "#/$defs/FloatingComponentsComparison"
+        }
+      },
+      "required": [
+        "coordinate_system",
+        "visual_faces",
+        "floating_components"
+      ],
+      "title": "BeforeAfterComparison",
+      "type": "object"
+    },
+    "CollisionDimension": {
+      "additionalProperties": false,
+      "description": "Dimension 3: CoACD convex decomposition collision fidelity metrics.",
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "convex_hulls": {
+          "minimum": 0,
+          "title": "Convex Hulls",
+          "type": "integer"
+        },
+        "total_collision_vertices": {
+          "minimum": 0,
+          "title": "Total Collision Vertices",
+          "type": "integer"
+        },
+        "volume_diff_pct": {
+          "minimum": 0.0,
+          "title": "Volume Diff Pct",
+          "type": "number"
+        },
+        "concavity_preserved": {
+          "title": "Concavity Preserved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "score",
+        "convex_hulls",
+        "total_collision_vertices",
+        "volume_diff_pct",
+        "concavity_preserved"
+      ],
+      "title": "CollisionDimension",
+      "type": "object"
+    },
+    "CompatibilityDimension": {
+      "additionalProperties": false,
+      "description": "Dimension 2: Material, texture & cross-platform compatibility metrics.",
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "texture_completeness_rate": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Texture Completeness Rate",
+          "type": "number"
+        },
+        "missing_textures": {
+          "minimum": 0,
+          "title": "Missing Textures",
+          "type": "integer"
+        },
+        "relative_path_compliance_rate": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Relative Path Compliance Rate",
+          "type": "number"
+        },
+        "absolute_paths_found": {
+          "minimum": 0,
+          "title": "Absolute Paths Found",
+          "type": "integer"
+        },
+        "linux_case_mismatches": {
+          "minimum": 0,
+          "title": "Linux Case Mismatches",
+          "type": "integer"
+        },
+        "coordinate_unit_compliant": {
+          "title": "Coordinate Unit Compliant",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "score",
+        "texture_completeness_rate",
+        "missing_textures",
+        "relative_path_compliance_rate",
+        "absolute_paths_found",
+        "linux_case_mismatches",
+        "coordinate_unit_compliant"
+      ],
+      "title": "CompatibilityDimension",
+      "type": "object"
+    },
+    "CoordinateComparison": {
+      "additionalProperties": false,
+      "description": "Before/after coordinate system alignment.",
+      "properties": {
+        "before": {
+          "enum": [
+            "Z-up",
+            "Y-up"
+          ],
+          "title": "Before",
+          "type": "string"
+        },
+        "after": {
+          "enum": [
+            "Z-up",
+            "Y-up"
+          ],
+          "title": "After",
+          "type": "string"
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "title": "CoordinateComparison",
+      "type": "object"
+    },
+    "DocParityDimension": {
+      "additionalProperties": false,
+      "description": "Dimension 5: Delivery documentation & physical file parity metrics.",
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "required_sections_present_rate": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Required Sections Present Rate",
+          "type": "number"
+        },
+        "loader_snippet_paths_valid": {
+          "title": "Loader Snippet Paths Valid",
+          "type": "boolean"
+        },
+        "verified_files_count": {
+          "minimum": 0,
+          "title": "Verified Files Count",
+          "type": "integer"
+        },
+        "hash_mismatches": {
+          "minimum": 0,
+          "title": "Hash Mismatches",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "score",
+        "required_sections_present_rate",
+        "loader_snippet_paths_valid",
+        "verified_files_count",
+        "hash_mismatches"
+      ],
+      "title": "DocParityDimension",
+      "type": "object"
+    },
+    "FacesComparison": {
+      "additionalProperties": false,
+      "description": "Before/after visual polygon face count and reduction percentage.",
+      "properties": {
+        "before": {
+          "minimum": 0,
+          "title": "Before",
+          "type": "integer"
+        },
+        "after": {
+          "minimum": 0,
+          "title": "After",
+          "type": "integer"
+        },
+        "reduction_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Reduction Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "reduction_pct"
+      ],
+      "title": "FacesComparison",
+      "type": "object"
+    },
+    "FloatingComponentsComparison": {
+      "additionalProperties": false,
+      "description": "Before/after isolated connected-component count.",
+      "properties": {
+        "before": {
+          "minimum": 0,
+          "title": "Before",
+          "type": "integer"
+        },
+        "after": {
+          "minimum": 0,
+          "title": "After",
+          "type": "integer"
+        },
+        "removed": {
+          "minimum": 0,
+          "title": "Removed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "removed"
+      ],
+      "title": "FloatingComponentsComparison",
+      "type": "object"
+    },
+    "GeometryDimension": {
+      "additionalProperties": false,
+      "description": "Dimension 1: Geometry & topology metrics.",
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "original_faces": {
+          "minimum": 0,
+          "title": "Original Faces",
+          "type": "integer"
+        },
+        "cleaned_faces": {
+          "minimum": 0,
+          "title": "Cleaned Faces",
+          "type": "integer"
+        },
+        "face_reduction_pct": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Face Reduction Pct",
+          "type": "number"
+        },
+        "removed_floaters": {
+          "minimum": 0,
+          "title": "Removed Floaters",
+          "type": "integer"
+        },
+        "non_manifold_edge_ratio": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Non Manifold Edge Ratio",
+          "type": "number"
+        },
+        "degenerate_faces": {
+          "minimum": 0,
+          "title": "Degenerate Faces",
+          "type": "integer"
+        },
+        "z_min_offset_m": {
+          "title": "Z Min Offset M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "status",
+        "score",
+        "original_faces",
+        "cleaned_faces",
+        "face_reduction_pct",
+        "removed_floaters",
+        "non_manifold_edge_ratio",
+        "degenerate_faces",
+        "z_min_offset_m"
+      ],
+      "title": "GeometryDimension",
+      "type": "object"
+    },
+    "PhysicsSmokeDimension": {
+      "additionalProperties": false,
+      "description": "Dimension 4: MuJoCo headless physics smoke test metrics.",
+      "properties": {
+        "status": {
+          "enum": [
+            "PASS",
+            "WARN",
+            "FAIL"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "estimated_mass_kg": {
+          "exclusiveMinimum": 0.0,
+          "title": "Estimated Mass Kg",
+          "type": "number"
+        },
+        "inertia_positive_definite": {
+          "title": "Inertia Positive Definite",
+          "type": "boolean"
+        },
+        "sim_steps": {
+          "minimum": 0,
+          "title": "Sim Steps",
+          "type": "integer"
+        },
+        "max_vel_mps": {
+          "minimum": 0.0,
+          "title": "Max Vel Mps",
+          "type": "number"
+        },
+        "min_z_m": {
+          "title": "Min Z M",
+          "type": "number"
+        },
+        "steady_state_drift_m": {
+          "minimum": 0.0,
+          "title": "Steady State Drift M",
+          "type": "number"
+        },
+        "joint_limit_error_rad_or_m": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Joint Limit Error Rad Or M",
+          "type": "number"
+        },
+        "has_nan_or_inf": {
+          "default": false,
+          "title": "Has Nan Or Inf",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "score",
+        "estimated_mass_kg",
+        "inertia_positive_definite",
+        "sim_steps",
+        "max_vel_mps",
+        "min_z_m",
+        "steady_state_drift_m"
+      ],
+      "title": "PhysicsSmokeDimension",
+      "type": "object"
+    },
+    "QualityDimensions": {
+      "additionalProperties": false,
+      "description": "Container for all five quality evaluation dimensions.",
+      "properties": {
+        "geometry": {
+          "$ref": "#/$defs/GeometryDimension"
+        },
+        "compatibility": {
+          "$ref": "#/$defs/CompatibilityDimension"
+        },
+        "collision": {
+          "$ref": "#/$defs/CollisionDimension"
+        },
+        "physics_smoke": {
+          "$ref": "#/$defs/PhysicsSmokeDimension"
+        },
+        "doc_parity": {
+          "$ref": "#/$defs/DocParityDimension"
+        }
+      },
+      "required": [
+        "geometry",
+        "compatibility",
+        "collision",
+        "physics_smoke",
+        "doc_parity"
+      ],
+      "title": "QualityDimensions",
+      "type": "object"
+    },
+    "QualityIssue": {
+      "additionalProperties": false,
+      "description": "Structured blocking issue or warning emitted by QA gates.",
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "dimension": {
+          "minLength": 1,
+          "title": "Dimension",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "BLOCKING",
+            "WARNING"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "message": {
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "remediation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remediation"
+        }
+      },
+      "required": [
+        "code",
+        "dimension",
+        "severity",
+        "message"
+      ],
+      "title": "QualityIssue",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Top-level five-dimension 3D asset data quality report contract.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "report_id": {
+      "minLength": 1,
+      "title": "Report Id",
+      "type": "string"
+    },
+    "asset_id": {
+      "minLength": 1,
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "version": {
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Version",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "overall_status": {
+      "enum": [
+        "PASS",
+        "FAIL"
+      ],
+      "title": "Overall Status",
+      "type": "string"
+    },
+    "quality_grade": {
+      "enum": [
+        "S",
+        "A",
+        "B",
+        "REJECT"
+      ],
+      "title": "Quality Grade",
+      "type": "string"
+    },
+    "quality_score": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Quality Score",
+      "type": "number"
+    },
+    "before_after_comparison": {
+      "$ref": "#/$defs/BeforeAfterComparison"
+    },
+    "dimensions": {
+      "$ref": "#/$defs/QualityDimensions"
+    },
+    "blocking_issues": {
+      "items": {
+        "$ref": "#/$defs/QualityIssue"
+      },
+      "title": "Blocking Issues",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "$ref": "#/$defs/QualityIssue"
+      },
+      "title": "Warnings",
+      "type": "array"
+    }
+  },
+  "required": [
+    "report_id",
+    "asset_id",
+    "version",
+    "generated_at",
+    "overall_status",
+    "quality_grade",
+    "quality_score",
+    "before_after_comparison",
+    "dimensions"
+  ],
+  "title": "QualityReport",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -1,0 +1,17 @@
+profile_id: "isaac_usd"
+display_name: "NVIDIA Isaac Sim / Isaac Lab (OpenUSD)"
+simulator: "isaac_sim"
+required_formats:
+  - "usd"
+  - "visual_glb"
+  - "collisions"
+  - "previews"
+target_faces: 10000
+max_convex_hulls: 32
+coordinate_system: "Z-up"
+unit: "meter"
+include_textures: true
+include_quality_report: true
+include_schemas: true
+loader_template: "isaac_sim"
+notes: "OpenUSD (.usda) with UsdPhysics RigidBodyAPI & CollisionAPI, Z-up meters."

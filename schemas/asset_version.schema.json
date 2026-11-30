@@ -1,0 +1,161 @@
+{
+  "$defs": {
+    "LineageInfo": {
+      "additionalProperties": false,
+      "description": "Data lineage and reproducibility fingerprint for an asset version.",
+      "properties": {
+        "source_sha256": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Source Sha256",
+          "type": "string"
+        },
+        "parent_semver": {
+          "anyOf": [
+            {
+              "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+              "pattern": "^\\d+\\.\\d+\\.\\d+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Semver"
+        },
+        "config_hash": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Config Hash",
+          "type": "string"
+        },
+        "toolchain_version": {
+          "minLength": 1,
+          "title": "Toolchain Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_sha256",
+        "config_hash",
+        "toolchain_version"
+      ],
+      "title": "LineageInfo",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Immutable versioned asset record mirroring the ASSET_VERSIONS table.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+    },
+    "asset_id": {
+      "minLength": 1,
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "semver": {
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Semver",
+      "type": "string"
+    },
+    "parent_semver": {
+      "anyOf": [
+        {
+          "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Semver"
+    },
+    "lifecycle_status": {
+      "default": "VERIFIED",
+      "enum": [
+        "STAGED",
+        "VERIFIED",
+        "PUBLISHED",
+        "DEPRECATED"
+      ],
+      "title": "Lifecycle Status",
+      "type": "string"
+    },
+    "lineage": {
+      "$ref": "#/$defs/LineageInfo"
+    },
+    "qa_grade": {
+      "enum": [
+        "S",
+        "A",
+        "B",
+        "REJECT"
+      ],
+      "title": "Qa Grade",
+      "type": "string"
+    },
+    "qa_score": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Qa Score",
+      "type": "number"
+    },
+    "snapshot_uri": {
+      "minLength": 1,
+      "title": "Snapshot Uri",
+      "type": "string"
+    },
+    "manifest_sha256": {
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Manifest Sha256",
+      "type": "string"
+    },
+    "quality_report_sha256": {
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Quality Report Sha256",
+      "type": "string"
+    },
+    "changelog_md": {
+      "default": "",
+      "title": "Changelog Md",
+      "type": "string"
+    },
+    "ingested_at": {
+      "format": "date-time",
+      "title": "Ingested At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "asset_id",
+    "semver",
+    "lineage",
+    "qa_grade",
+    "qa_score",
+    "snapshot_uri",
+    "manifest_sha256",
+    "quality_report_sha256",
+    "ingested_at"
+  ],
+  "title": "AssetVersion",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

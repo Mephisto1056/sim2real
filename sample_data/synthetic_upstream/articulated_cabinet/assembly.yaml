@@ -1,0 +1,29 @@
+asset_id: cabinet_001
+category: articulated_furniture
+source_coordinate_system: Z-up
+parts:
+- name: cabinet_body
+  mesh_path: cabinet_body.obj
+  material: oak_wood
+  fixed: true
+- name: cabinet_door
+  mesh_path: cabinet_door.obj
+  material: oak_wood
+  fixed: false
+joints:
+- name: door_hinge
+  joint_type: revolute
+  parent: cabinet_body
+  child: cabinet_door
+  axis:
+  - 0.0
+  - 0.0
+  - -1.0
+  origin:
+  - -0.23
+  - -0.19
+  - 0.35
+  limits:
+  - 0.0
+  - 1.5708
+  damping: 0.8

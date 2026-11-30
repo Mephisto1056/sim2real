@@ -1,0 +1,106 @@
+{
+  "additionalProperties": false,
+  "description": "Client simulator delivery profile configuration.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "profile_id": {
+      "minLength": 1,
+      "title": "Profile Id",
+      "type": "string"
+    },
+    "display_name": {
+      "minLength": 1,
+      "title": "Display Name",
+      "type": "string"
+    },
+    "simulator": {
+      "enum": [
+        "isaac_sim",
+        "mujoco",
+        "sapien"
+      ],
+      "title": "Simulator",
+      "type": "string"
+    },
+    "required_formats": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Required Formats",
+      "type": "array"
+    },
+    "target_faces": {
+      "exclusiveMinimum": 0,
+      "title": "Target Faces",
+      "type": "integer"
+    },
+    "max_convex_hulls": {
+      "exclusiveMinimum": 0,
+      "title": "Max Convex Hulls",
+      "type": "integer"
+    },
+    "coordinate_system": {
+      "default": "Z-up",
+      "enum": [
+        "Z-up",
+        "Y-up"
+      ],
+      "title": "Coordinate System",
+      "type": "string"
+    },
+    "unit": {
+      "default": "meter",
+      "enum": [
+        "meter",
+        "centimeter",
+        "millimeter"
+      ],
+      "title": "Unit",
+      "type": "string"
+    },
+    "include_textures": {
+      "default": true,
+      "title": "Include Textures",
+      "type": "boolean"
+    },
+    "include_quality_report": {
+      "default": true,
+      "title": "Include Quality Report",
+      "type": "boolean"
+    },
+    "include_schemas": {
+      "default": true,
+      "title": "Include Schemas",
+      "type": "boolean"
+    },
+    "loader_template": {
+      "minLength": 1,
+      "title": "Loader Template",
+      "type": "string"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile_id",
+    "display_name",
+    "simulator",
+    "required_formats",
+    "target_faces",
+    "max_convex_hulls",
+    "loader_template"
+  ],
+  "title": "ClientProfile",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

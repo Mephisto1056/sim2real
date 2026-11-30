@@ -1,0 +1,18 @@
+profile_id: "sapien_urdf"
+display_name: "SAPIEN / ManiSkill (URDF)"
+simulator: "sapien"
+required_formats:
+  - "urdf"
+  - "visual_glb"
+  - "visual_obj"
+  - "collisions"
+  - "previews"
+target_faces: 8000
+max_convex_hulls: 32
+coordinate_system: "Z-up"
+unit: "meter"
+include_textures: true
+include_quality_report: true
+include_schemas: true
+loader_template: "sapien"
+notes: "URDF with articulated joints (revolute/prismatic) and CoACD convex hull collisions."

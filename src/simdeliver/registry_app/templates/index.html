@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SimDeliver — 具身 3D 数据入库与交付管理工作台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #243247;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: #0b1120;
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
+    .brand span { color: var(--accent); }
+    .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #0b1120;
+      border-color: var(--accent);
+    }
+    main { max-width: 1320px; margin: 24px auto; padding: 0 20px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 20px;
+      margin-bottom: 16px;
+    }
+    .filters {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #0b1120;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.secondary {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button.danger {
+      background: rgba(239, 68, 68, 0.15);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .grade-S, .grade-A { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .grade-B { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .grade-REJECT { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .status-PUBLISHED { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+    .status-VERIFIED { background: rgba(34, 197, 94, 0.15); color: #86efac; }
+    .status-DEPRECATED { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .preview-box {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      text-align: center;
+    }
+    .preview-box img { width: 100%; height: auto; border-radius: 4px; display: block; }
+    pre {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 12px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Sim<span>Deliver</span> · 引擎二数据入库与交付工作台</div>
+    <nav class="nav-tabs">
+      <button class="tab-btn active" data-view="warehouse">1. 资产入库总仓</button>
+      <button class="tab-btn" data-view="diff">2. 版本演进与 Diff</button>
+      <button class="tab-btn" data-view="quality">3. 质量报告与 Schema</button>
+      <button class="tab-btn" data-view="samples">4. Sample 切片与交付台账</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- 视图 1：资产入库总仓 -->
+    <section id="view-warehouse" class="view active">
+      <div class="card">
+        <div class="filters">
+          <div>
+            <label>关键词检索</label>
+            <input id="f-search" placeholder="asset_id / 名称" />
+          </div>
+          <div>
+            <label>资产分类</label>
+            <select id="f-category">
+              <option value="">全部</option>
+              <option value="tabletop">tabletop</option>
+              <option value="articulated_furniture">articulated_furniture</option>
+              <option value="scene">scene</option>
+            </select>
+          </div>
+          <div>
+            <label>质量评级</label>
+            <select id="f-grade">
+              <option value="">全部</option>
+              <option value="S">S</option>
+              <option value="A">A</option>
+              <option value="B">B</option>
+            </select>
+          </div>
+          <div>
+            <label>可动关节</label>
+            <select id="f-articulated">
+              <option value="">全部</option>
+              <option value="true">含可动关节</option>
+              <option value="false">刚体单品</option>
+            </select>
+          </div>
+          <div>
+            <label>凸包数上限</label>
+            <input id="f-hulls" type="number" min="1" placeholder="如 16" />
+          </div>
+          <div>
+            <label>面数上限</label>
+            <input id="f-faces" type="number" min="1" placeholder="如 10000" />
+          </div>
+          <div>
+            <button class="primary" onclick="loadAssets()">JSONB 筛选</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Asset ID</th>
+              <th>分类</th>
+              <th>关节</th>
+              <th>当前版本</th>
+              <th>状态</th>
+              <th>评级 / 得分</th>
+              <th>面数 / 凸包</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="assets-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 视图 2：版本演进树与 Diff 中心 -->
+    <section id="view-diff" class="view">
+      <div class="card">
+        <div class="filters">
+          <div>
+            <label>Asset ID</label>
+            <input id="d-asset-id" placeholder="输入 asset_id" />
+          </div>
+          <div>
+            <button class="primary" onclick="loadVersions()">加载版本演进链</button>
+          </div>
+          <div>
+            <label>基准版本 (From)</label>
+            <select id="d-from-ver"></select>
+          </div>
+          <div>
+            <label>目标版本 (To)</label>
+            <select id="d-to-ver"></select>
+          </div>
+          <div>
+            <button class="primary" onclick="runDiff()">执行 Version Diff</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>版本演进列表 & 状态流转</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>SemVer</th>
+                <th>父版本</th>
+                <th>状态</th>
+                <th>评级</th>
+                <th>流转操作</th>
+              </tr>
+            </thead>
+            <tbody id="versions-tbody"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3>跨版本 Diff & CHANGELOG</h3>
+          <pre id="diff-output">选择资产并点击「执行 Version Diff」查看指标与文件哈希变化。</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图 3：质量报告与 Schema 检视器 -->
+    <section id="view-quality" class="view">
+      <div class="card">
+        <div class="filters">
+          <div>
+            <label>Asset ID</label>
+            <input id="q-asset-id" placeholder="asset_id" />
+          </div>
+          <div>
+            <label>SemVer</label>
+            <input id="q-semver" placeholder="如 1.0.0" />
+          </div>
+          <div>
+            <button class="primary" onclick="loadQualityDetail()">检视五维报告</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a class="secondary" href="/api/schemas/manifest.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">manifest.schema.json</a>
+            <a class="secondary" href="/api/schemas/quality_report.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">quality_report.schema.json</a>
+            <a class="secondary" href="/api/schemas/asset_version.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">asset_version.schema.json</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>4 视角标准渲染预览</h3>
+        <div id="preview-gallery" class="preview-grid"></div>
+      </div>
+
+      <div class="card">
+        <h3>五维质量报告详情 (JSON)</h3>
+        <pre id="qr-json-output">请选择资产版本加载五维体检报告。</pre>
+      </div>
+    </section>
+
+    <!-- 视图 4：Sample 库、售前定制切片与交付台账 -->
+    <section id="view-samples" class="view">
+      <div class="card">
+        <h3>售前定制 Sample 一键切片器</h3>
+        <div class="filters">
+          <div>
+            <label>Asset ID</label>
+            <input id="s-asset-id" placeholder="如 mug_raw" />
+          </div>
+          <div>
+            <label>SemVer</label>
+            <input id="s-semver" placeholder="如 1.0.0" />
+          </div>
+          <div>
+            <label>客户仿真器 Profile</label>
+            <select id="s-profile"></select>
+          </div>
+          <div>
+            <label>客户名称 (自动写台账)</label>
+            <input id="s-client" placeholder="如 GalaxyBot Robotics" />
+          </div>
+          <div>
+            <label>交付用途</label>
+            <input id="s-purpose" value="POC售前测试" />
+          </div>
+          <div>
+            <button class="primary" onclick="exportSample()">切出定制 Sample 包</button>
+          </div>
+        </div>
+        <div id="sample-export-status" style="margin-top:10px; font-size:13px;"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+          <h3>客户交付溯源台账 (Delivery Ledger)</h3>
+          <div style="display:flex; gap:8px;">
+            <input id="dlv-filter-client" placeholder="按客户名检索" style="width:200px;" />
+            <button class="secondary" onclick="loadDeliveries()">检索台账</button>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Delivery ID</th>
+              <th>客户名称</th>
+              <th>资产 & 版本</th>
+              <th>Profile</th>
+              <th>用途</th>
+              <th>Gate C</th>
+              <th>包 SHA256</th>
+              <th>下载</th>
+            </tr>
+          </thead>
+          <tbody id="deliveries-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    function switchView(name) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+      document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
+    }
+
+    async function loadAssets() {
+      const p = new URLSearchParams();
+      const search = document.getElementById('f-search').value.trim();
+      const cat = document.getElementById('f-category').value;
+      const grade = document.getElementById('f-grade').value;
+      const art = document.getElementById('f-articulated').value;
+      const hulls = document.getElementById('f-hulls').value;
+      const faces = document.getElementById('f-faces').value;
+      if (search) p.set('search', search);
+      if (cat) p.set('category', cat);
+      if (grade) p.set('qa_grade', grade);
+      if (art) p.set('is_articulated', art);
+      if (hulls) p.set('max_convex_hulls', hulls);
+      if (faces) p.set('max_faces', faces);
+
+      const res = await fetch('/api/assets?' + p.toString());
+      const rows = await res.json();
+      const tbody = document.getElementById('assets-tbody');
+      tbody.innerHTML = rows.map(r => `
+        <tr>
+          <td class="mono"><strong>${r.asset.asset_id}</strong><br/><span style="color:var(--muted)">${r.asset.name}</span></td>
+          <td>${r.asset.category}</td>
+          <td>${r.asset.is_articulated ? '可动关节' : '刚体'}</td>
+          <td class="mono">v${r.latest_version.semver} (${r.version_count}版)</td>
+          <td><span class="badge status-${r.latest_version.lifecycle_status}">${r.latest_version.lifecycle_status}</span></td>
+          <td><span class="badge grade-${r.latest_version.qa_grade}">${r.latest_version.qa_grade}</span> ${r.latest_version.qa_score.toFixed(1)}</td>
+          <td class="mono">${r.latest_version.visual_faces} faces / ${r.latest_version.collision_hulls} hulls</td>
+          <td>
+            <button class="secondary" onclick="inspectAsset('${r.asset.asset_id}', '${r.latest_version.semver}')">报告</button>
+            <button class="secondary" onclick="openDiff('${r.asset.asset_id}')">版本</button>
+            <button class="secondary" onclick="prefillSample('${r.asset.asset_id}', '${r.latest_version.semver}')">切片</button>
+          </td>
+        </tr>
+      `).join('') || '<tr><td colspan="8" style="color:var(--muted);">暂无入库资产</td></tr>';
+    }
+
+    function openDiff(assetId) {
+      document.getElementById('d-asset-id').value = assetId;
+      switchView('diff');
+      loadVersions();
+    }
+
+    function inspectAsset(assetId, semver) {
+      document.getElementById('q-asset-id').value = assetId;
+      document.getElementById('q-semver').value = semver;
+      switchView('quality');
+      loadQualityDetail();
+    }
+
+    function prefillSample(assetId, semver) {
+      document.getElementById('s-asset-id').value = assetId;
+      document.getElementById('s-semver').value = semver;
+      switchView('samples');
+    }
+
+    async function loadVersions() {
+      const assetId = document.getElementById('d-asset-id').value.trim();
+      if (!assetId) return;
+      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
+      if (!res.ok) { alert('未找到资产: ' + assetId); return; }
+      const versions = await res.json();
+      const tbody = document.getElementById('versions-tbody');
+      tbody.innerHTML = versions.map(v => `
+        <tr>
+          <td class="mono">v${v.semver}</td>
+          <td class="mono">${v.parent_semver ? 'v' + v.parent_semver : '-'}</td>
+          <td><span class="badge status-${v.lifecycle_status}">${v.lifecycle_status}</span></td>
+          <td><span class="badge grade-${v.qa_grade}">${v.qa_grade}</span> ${v.qa_score.toFixed(1)}</td>
+          <td>
+            ${v.lifecycle_status === 'VERIFIED' ? `<button class="secondary" onclick="setStatus('${assetId}','${v.semver}','PUBLISHED')">发布 PUBLISHED</button>` : ''}
+            ${v.lifecycle_status !== 'DEPRECATED' ? `<button class="danger" onclick="setStatus('${assetId}','${v.semver}','DEPRECATED')">废弃</button>` : ''}
+          </td>
+        </tr>
+      `).join('');
+
+      const opts = versions.map(v => `<option value="${v.semver}">v${v.semver}</option>`).join('');
+      document.getElementById('d-from-ver').innerHTML = opts;
+      document.getElementById('d-to-ver').innerHTML = opts;
+      if (versions.length >= 2) {
+        document.getElementById('d-from-ver').value = versions[1].semver;
+        document.getElementById('d-to-ver').value = versions[0].semver;
+      }
+    }
+
+    async function setStatus(assetId, semver, targetStatus) {
+      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/status`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({target_status: targetStatus})
+      });
+      if (!res.ok) { alert(await res.text()); return; }
+      loadVersions();
+      loadAssets();
+    }
+
+    async function runDiff() {
+      const assetId = document.getElementById('d-asset-id').value.trim();
+      const fromVer = document.getElementById('d-from-ver').value;
+      const toVer = document.getElementById('d-to-ver').value;
+      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/diff?from_ver=${fromVer}&to_ver=${toVer}`);
+      const data = await res.json();
+      document.getElementById('diff-output').textContent = data.changelog_md || JSON.stringify(data, null, 2);
+    }
+
+    async function loadQualityDetail() {
+      const assetId = document.getElementById('q-asset-id').value.trim();
+      const semver = document.getElementById('q-semver').value.trim();
+      if (!assetId || !semver) return;
+      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${semver}`);
+      if (!res.ok) { alert('未找到版本'); return; }
+      const data = await res.json();
+      document.getElementById('qr-json-output').textContent = JSON.stringify(data.quality_report, null, 2);
+
+      const views = Object.keys(data.manifest.exports?.previews || {});
+      document.getElementById('preview-gallery').innerHTML = views.map(v => `
+        <div class="preview-box">
+          <img src="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/previews/${v}.png" alt="${v}" />
+          <div style="font-size:12px; color:var(--muted); margin-top:4px;">${v}</div>
+        </div>
+      `).join('') || '<div style="color:var(--muted)">该版本未包含渲染预览图</div>';
+    }
+
+    async function loadProfiles() {
+      const res = await fetch('/api/profiles');
+      const profiles = await res.json();
+      document.getElementById('s-profile').innerHTML = profiles.map(p =>
+        `<option value="${p.profile_id}">${p.display_name} (${p.profile_id})</option>`
+      ).join('');
+    }
+
+    async function exportSample() {
+      const payload = {
+        asset_id: document.getElementById('s-asset-id').value.trim(),
+        semver: document.getElementById('s-semver').value.trim(),
+        profile_id: document.getElementById('s-profile').value,
+        client_name: document.getElementById('s-client').value.trim() || null,
+        purpose: document.getElementById('s-purpose').value.trim() || 'POC售前测试',
+      };
+      const res = await fetch('/api/samples/export', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      const box = document.getElementById('sample-export-status');
+      if (!res.ok) {
+        box.innerHTML = `<span style="color:var(--red);">切片失败: ${data.detail}</span>`;
+        return;
+      }
+      box.innerHTML = `<span style="color:var(--green);">切片成功！Sample ID: <code class="mono">${data.sample.sample_id}</code></span> · <a href="/api/samples/${data.sample.sample_id}/download" style="color:var(--accent);">点击下载 .tar.gz</a>`;
+      loadDeliveries();
+    }
+
+    async function loadDeliveries() {
+      const client = document.getElementById('dlv-filter-client').value.trim();
+      const q = client ? `?client_name=${encodeURIComponent(client)}` : '';
+      const res = await fetch('/api/deliveries' + q);
+      const rows = await res.json();
+      document.getElementById('deliveries-tbody').innerHTML = rows.map(r => `
+        <tr>
+          <td class="mono">${r.delivery_id}</td>
+          <td><strong>${r.client_name}</strong></td>
+          <td class="mono">${r.asset_id} v${r.semver}</td>
+          <td class="mono">${r.client_profile}</td>
+          <td>${r.purpose}</td>
+          <td>${r.doc_gate_verified ? '<span class="badge grade-A">PASS</span>' : 'FAIL'}</td>
+          <td class="mono">${r.archive_sha256.slice(0, 12)}...</td>
+          <td><a class="secondary" href="/api/samples/${r.sample_id}/download" style="text-decoration:none;">下载包</a></td>
+        </tr>
+      `).join('') || '<tr><td colspan="8" style="color:var(--muted);">暂无客户交付记录</td></tr>';
+    }
+
+    loadAssets();
+    loadProfiles();
+    loadDeliveries();
+  </script>
+</body>
+</html>

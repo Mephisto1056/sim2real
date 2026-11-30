@@ -27,8 +27,10 @@ from simdeliver.config import get_settings
 from simdeliver.doctor import diagnose_and_fix
 from simdeliver.ingest import ingest_asset
 from simdeliver.models.schema_export import export_all_schemas
+from simdeliver.packager import export_custom_sample
 from simdeliver.pipeline import run_production_pipeline
 from simdeliver.sim_export import run_sim_export
+from simdeliver.warehouse import WarehouseService, init_db
 
 __all__ = [
     "build_parser",
@@ -149,6 +151,75 @@ def build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument("--material", type=str, default="default", help="Default material density key.")
     run_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
     run_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
+    run_cmd.add_argument(
+        "--ingest",
+        action="store_true",
+        help="Automatically ingest passing output into the versioned warehouse.",
+    )
+    run_cmd.add_argument(
+        "--auto-publish",
+        action="store_true",
+        help="When --ingest is set, promote ingested version directly to PUBLISHED.",
+    )
+
+    wh_ingest_cmd = subparsers.add_parser(
+        "warehouse-ingest",
+        help="Engine 2: Ingest a passing Engine 1 package directory into PostgreSQL + CAS.",
+    )
+    wh_ingest_cmd.add_argument("--dir", "-d", type=Path, required=True, help="Package directory to ingest.")
+    wh_ingest_cmd.add_argument("--semver", type=str, default=None, help="Explicit SemVer override.")
+    wh_ingest_cmd.add_argument(
+        "--bump",
+        type=str,
+        default="minor",
+        choices=["patch", "minor", "major"],
+        help="SemVer bump level when asset already exists and --semver is omitted.",
+    )
+    wh_ingest_cmd.add_argument("--auto-publish", action="store_true", help="Promote directly to PUBLISHED.")
+    wh_ingest_cmd.add_argument("--notes", type=str, default="", help="Optional changelog notes.")
+
+    ver_cmd = subparsers.add_parser(
+        "version",
+        help="Engine 2: List versions, compute Version Diff, or transition lifecycle status.",
+    )
+    ver_sub = ver_cmd.add_subparsers(dest="version_action")
+
+    ver_list = ver_sub.add_parser("list", help="List all ingested versions for an asset.")
+    ver_list.add_argument("asset_id", type=str)
+
+    ver_diff = ver_sub.add_parser("diff", help="Compute Version Diff & CHANGELOG between two versions.")
+    ver_diff.add_argument("asset_id", type=str)
+    ver_diff.add_argument("from_ver", type=str)
+    ver_diff.add_argument("to_ver", type=str)
+
+    ver_status = ver_sub.add_parser("promote", help="Transition asset version lifecycle status.")
+    ver_status.add_argument("asset_id", type=str)
+    ver_status.add_argument("semver", type=str)
+    ver_status.add_argument(
+        "--status",
+        type=str,
+        required=True,
+        choices=["VERIFIED", "PUBLISHED", "DEPRECATED"],
+        help="Target lifecycle status.",
+    )
+
+    sample_cmd = subparsers.add_parser(
+        "export-sample",
+        help="Engine 2: Slice a client-specific Sample .tar.gz and record Delivery Ledger.",
+    )
+    sample_cmd.add_argument("--asset-id", type=str, required=True)
+    sample_cmd.add_argument("--semver", type=str, required=True)
+    sample_cmd.add_argument("--profile", type=str, required=True, help="Profile ID (e.g. isaac_usd).")
+    sample_cmd.add_argument("--client-name", type=str, default=None, help="Client name for Delivery Ledger.")
+    sample_cmd.add_argument("--purpose", type=str, default="POC售前测试", help="Delivery purpose.")
+    sample_cmd.add_argument("--output-dir", type=Path, default=None, help="Output directory for .tar.gz.")
+
+    serve_cmd = subparsers.add_parser(
+        "serve",
+        help="Engine 2: Launch the FastAPI 4-view Registry & Delivery Workbench.",
+    )
+    serve_cmd.add_argument("--host", type=str, default="127.0.0.1")
+    serve_cmd.add_argument("--port", type=int, default=8000)
 
     return parser
 
@@ -224,7 +295,70 @@ def main(argv: list[str] | None = None) -> int:
             skip_render=args.skip_render,
         )
         print(run_res.quality_report.model_dump_json(indent=2))
+        if args.ingest and run_res.overall_status == "PASS":
+            svc = WarehouseService()
+            init_db(svc.engine)
+            ver = svc.ingest_package(
+                args.output_dir,
+                semver=args.version,
+                auto_publish=args.auto_publish,
+            )
+            logger.info("Ingested %s v%s (%s)", ver.asset_id, ver.semver, ver.lifecycle_status)
         return 0 if run_res.overall_status == "PASS" else 1
+
+    if args.command == "warehouse-ingest":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        ver = svc.ingest_package(
+            args.dir,
+            semver=args.semver,
+            bump=args.bump,
+            auto_publish=args.auto_publish,
+            notes=args.notes,
+        )
+        print(ver.model_dump_json(indent=2))
+        return 0
+
+    if args.command == "version":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        if args.version_action == "list":
+            import json
+
+            versions = svc.list_versions(args.asset_id)
+            print(json.dumps([v.model_dump(mode="json") for v in versions], indent=2, ensure_ascii=False))
+            return 0
+        if args.version_action == "diff":
+            diff, changelog = svc.diff_versions(args.asset_id, args.from_ver, args.to_ver)
+            print(changelog)
+            return 0
+        if args.version_action == "promote":
+            updated = svc.transition_status(args.asset_id, args.semver, args.status)
+            print(updated.model_dump_json(indent=2))
+            return 0
+
+    if args.command == "export-sample":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        res = export_custom_sample(
+            warehouse=svc,
+            asset_id=args.asset_id,
+            semver=args.semver,
+            profile_id=args.profile,
+            client_name=args.client_name,
+            purpose=args.purpose,
+            output_dir=args.output_dir,
+        )
+        print(res.model_dump_json(indent=2))
+        return 0
+
+    if args.command == "serve":
+        import uvicorn
+        from simdeliver.registry_app import create_app
+
+        app = create_app()
+        uvicorn.run(app, host=args.host, port=args.port)
+        return 0
 
     parser.print_help()
     return 0

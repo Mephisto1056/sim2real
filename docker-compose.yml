@@ -17,6 +17,26 @@ services:
       timeout: 5s
       retries: 10
 
+  registry:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: simdeliver-registry
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-simdeliver}:${POSTGRES_PASSWORD:-simdeliver}@postgres:5432/${POSTGRES_DB:-simdeliver}
+      STORAGE_URI: /app/warehouse_store
+      DELIVERIES_DIR: /app/deliveries
+    ports:
+      - "${REGISTRY_PORT:-8000}:8000"
+    volumes:
+      - ./warehouse_store:/app/warehouse_store
+      - ./deliveries:/app/deliveries
+      - ./sample_data:/app/sample_data
+
 volumes:
   simdeliver_pgdata:
     driver: local

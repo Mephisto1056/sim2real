@@ -245,3 +245,93 @@ def test_registry_app_four_views_end_to_end(tmp_path: Path, monkeypatch) -> None
     deliveries = client.get("/api/deliveries?client_name=Unitree").json()
     assert len(deliveries) == 1
     assert deliveries[0]["sample_id"] == sample_id
+
+
+def test_fullstack_studio_ops_and_cli_sync(tmp_path: Path, monkeypatch) -> None:
+    """验证新版全栈 Studio API（总览、流式上传、嗅探/Doctor/校验、多物体场景组装与 CLI 任务历史互通）。"""
+    monkeypatch.setenv("DELIVERIES_DIR", str(tmp_path / "deliveries"))
+    monkeypatch.setenv("SIMDELIVER_RUNTIME_DIR", str(tmp_path / "runtime"))
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'studio.db'}")
+    init_db(engine)
+    store = LocalCASBackend(tmp_path / "cas")
+    wh = WarehouseService(engine=engine, store=store)
+
+    from simdeliver.daemon import render_macos_launchd_plist
+    from simdeliver.registry_app import JobManager, record_cli_job_event
+
+    jm = JobManager(history_path=tmp_path / "runtime" / "jobs_history.json")
+    app = create_app(warehouse=wh, job_manager=jm)
+    client = TestClient(app)
+
+    # 1. 静态前端资源与总览接口
+    assert client.get("/static/styles.css").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+    ov = client.get("/api/overview").json()
+    assert "kpis" in ov and "toolchain" in ov and "materials" in ov
+    assert client.get("/api/workspace/inputs").status_code == 200
+
+    # 2. 流式上传粗模并调用在线嗅探
+    sample_glb = Path(__file__).resolve().parents[1] / "sample_data" / "synthetic_upstream" / "mug_raw.glb"
+    up_resp = client.post(
+        "/api/workspace/upload?filename=mug_uploaded.glb",
+        content=sample_glb.read_bytes(),
+    )
+    assert up_resp.status_code == 200
+    uploaded_path = up_resp.json()["input_path"]
+
+    sniff_resp = client.post(
+        "/api/ops/ingest-sniff",
+        json={"input_path": uploaded_path, "category": "tabletop"},
+    )
+    assert sniff_resp.status_code == 200
+    assert sniff_resp.json()["input_format"] == "glb"
+
+    # 3. 在线 Doctor、Gate C 校验、手动入库与辅助文档预览
+    pkg = _build_dummy_package(tmp_path / "pkg_ops", asset_id="box_ops", version="1.0.0")
+    assert client.post("/api/ops/doctor", json={"package_dir": str(pkg), "auto_fix": True}).status_code == 200
+    val_resp = client.post("/api/ops/validate", json={"package_dir": str(pkg)})
+    assert val_resp.status_code == 200
+    assert val_resp.json()["valid"] is True
+
+    ing_resp = client.post(
+        "/api/ops/warehouse-ingest",
+        json={"package_dir": str(pkg), "auto_publish": True, "notes": "Web manual ingest"},
+    )
+    assert ing_resp.status_code == 200
+    assert client.get("/api/assets/box_ops/versions/1.0.0/aux/DELIVERY_README.md").status_code == 200
+    assert client.get("/api/assets/box_ops/versions/1.0.0/aux/QUALITY_REPORT.html").status_code == 200
+
+    # 4. 在线可视化多物体语义场景组装
+    scene_resp = client.post(
+        "/api/ops/assemble-scene",
+        json={
+            "scene_id": "web_tabletop_01",
+            "description": "Web assembled scene",
+            "objects": [
+                {
+                    "instance_id": "box_inst_1",
+                    "asset_ref": "box_ops@1.0.0",
+                    "pose_xyz_m": [0.0, 0.0, 0.02],
+                    "rpy_rad": [0.0, 0.0, 0.0],
+                    "semantic_class": "container",
+                    "affordance": ["graspable"],
+                }
+            ],
+        },
+    )
+    assert scene_resp.status_code == 200
+    assert client.get("/api/scenes/web_tabletop_01/file/scene.usda").status_code == 200
+    assert client.get("/api/scenes/web_tabletop_01/file/scene.xml").status_code == 200
+
+    # 5. CLI 任务轨迹写入与 Web 任务中心双向可见 + launchd plist 渲染
+    record_cli_job_event(
+        job_type="pipeline_run",
+        title="CLI 测试任务",
+        cli_equiv="simdeliver run --input test.glb",
+        succeeded=True,
+        elapsed_s=1.2,
+    )
+    jobs = client.get("/api/jobs").json()
+    assert any(j["source"] == "cli" and j["title"] == "CLI 测试任务" for j in jobs)
+    plist_xml = render_macos_launchd_plist(host="127.0.0.1", port=8000)
+    assert "com.simdeliver.workbench" in plist_xml

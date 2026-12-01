@@ -40,6 +40,9 @@ simdeliver = "simdeliver.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+simdeliver = ["registry_app/templates/*", "registry_app/static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

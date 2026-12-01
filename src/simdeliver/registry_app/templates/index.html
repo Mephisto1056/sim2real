@@ -3,574 +3,701 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SimDeliver — 具身 3D 数据入库与交付管理工作台</title>
+  <title>SimDeliver Studio — 具身 3D 全栈生产与版本化数据仓工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
   <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
-  <style>
-    :root {
-      --bg: #0f172a;
-      --panel: #1e293b;
-      --panel-alt: #243247;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --green: #22c55e;
-      --amber: #f59e0b;
-      --red: #ef4444;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-    }
-    header {
-      background: #0b1120;
-      border-bottom: 1px solid var(--border);
-      padding: 14px 24px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    .brand { font-size: 18px; font-weight: 700; letter-spacing: 0.3px; }
-    .brand span { color: var(--accent); }
-    .nav-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-    .tab-btn {
-      background: var(--panel);
-      color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 8px 14px;
-      border-radius: 8px;
-      cursor: pointer;
-      font-size: 13px;
-      font-weight: 600;
-    }
-    .tab-btn.active {
-      background: var(--accent);
-      color: #0b1120;
-      border-color: var(--accent);
-    }
-    main { max-width: 1320px; margin: 24px auto; padding: 0 20px; }
-    .view { display: none; }
-    .view.active { display: block; }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px 20px;
-      margin-bottom: 16px;
-    }
-    .filters {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-      gap: 12px;
-      align-items: end;
-    }
-    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-    input, select, textarea {
-      width: 100%;
-      background: #0f172a;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 13px;
-    }
-    button.primary {
-      background: var(--accent);
-      color: #0b1120;
-      border: none;
-      padding: 8px 14px;
-      border-radius: 6px;
-      font-weight: 700;
-      cursor: pointer;
-      font-size: 13px;
-    }
-    button.secondary {
-      background: var(--panel-alt);
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 6px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 12px;
-    }
-    button.danger {
-      background: rgba(239, 68, 68, 0.15);
-      color: #fca5a5;
-      border: 1px solid rgba(239, 68, 68, 0.4);
-      padding: 6px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 12px;
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td {
-      text-align: left;
-      padding: 10px 8px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: middle;
-    }
-    th { color: var(--muted); font-weight: 600; font-size: 12px; }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-    }
-    .grade-S, .grade-A { background: rgba(34, 197, 94, 0.18); color: #86efac; }
-    .grade-B { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
-    .grade-REJECT { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
-    .status-PUBLISHED { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
-    .status-VERIFIED { background: rgba(34, 197, 94, 0.15); color: #86efac; }
-    .status-DEPRECATED { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
-    .preview-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: 12px;
-      margin-top: 12px;
-    }
-    .preview-box {
-      background: #0f172a;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px;
-      text-align: center;
-    }
-    .preview-box img { width: 100%; height: auto; border-radius: 4px; display: block; }
-    pre {
-      background: #0b1120;
-      border: 1px solid var(--border);
-      padding: 12px;
-      border-radius: 8px;
-      overflow-x: auto;
-      font-size: 12px;
-    }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-    @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-  </style>
 </head>
 <body>
-  <header>
-    <div class="brand">Sim<span>Deliver</span> · 引擎二数据入库与交付工作台</div>
-    <nav class="nav-tabs">
-      <button class="tab-btn active" data-view="warehouse">1. 资产入库总仓</button>
-      <button class="tab-btn" data-view="diff">2. 版本演进与 Diff</button>
-      <button class="tab-btn" data-view="quality">3. 质量报告与 Schema</button>
-      <button class="tab-btn" data-view="samples">4. Sample 切片与交付台账</button>
-    </nav>
-  </header>
-
-  <main>
-    <!-- 视图 1：资产入库总仓 -->
-    <section id="view-warehouse" class="view active">
-      <div class="card">
-        <div class="filters">
-          <div>
-            <label>关键词检索</label>
-            <input id="f-search" placeholder="asset_id / 名称" />
-          </div>
-          <div>
-            <label>资产分类</label>
-            <select id="f-category">
-              <option value="">全部</option>
-              <option value="tabletop">tabletop</option>
-              <option value="articulated_furniture">articulated_furniture</option>
-              <option value="scene">scene</option>
-            </select>
-          </div>
-          <div>
-            <label>质量评级</label>
-            <select id="f-grade">
-              <option value="">全部</option>
-              <option value="S">S</option>
-              <option value="A">A</option>
-              <option value="B">B</option>
-            </select>
-          </div>
-          <div>
-            <label>可动关节</label>
-            <select id="f-articulated">
-              <option value="">全部</option>
-              <option value="true">含可动关节</option>
-              <option value="false">刚体单品</option>
-            </select>
-          </div>
-          <div>
-            <label>凸包数上限</label>
-            <input id="f-hulls" type="number" min="1" placeholder="如 16" />
-          </div>
-          <div>
-            <label>面数上限</label>
-            <input id="f-faces" type="number" min="1" placeholder="如 10000" />
-          </div>
-          <div>
-            <button class="primary" onclick="loadAssets()">JSONB 筛选</button>
-          </div>
+  <div class="app-shell">
+    <!-- 左侧全局导航 -->
+    <aside class="sidebar">
+      <div class="brand-box">
+        <div class="brand-logo">
+          <div class="brand-cube">S</div>
+          <div>Sim<span>Deliver</span> Studio</div>
         </div>
+        <div class="brand-sub">Web 前端 &amp; CLI 全能力双栖工程台</div>
       </div>
 
-      <div class="card">
-        <table>
-          <thead>
-            <tr>
-              <th>Asset ID</th>
-              <th>分类</th>
-              <th>关节</th>
-              <th>当前版本</th>
-              <th>状态</th>
-              <th>评级 / 得分</th>
-              <th>面数 / 凸包</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody id="assets-tbody"></tbody>
-        </table>
-      </div>
-    </section>
+      <div class="nav-group-label">全局监控与生产 (Engine 1)</div>
+      <button class="nav-item active" data-view="overview">
+        <span class="nav-item-left">📊 总览驾驶舱</span>
+      </button>
+      <button class="nav-item" data-view="studio">
+        <span class="nav-item-left">⚙️ 3D 后道生产中心</span>
+        <span class="nav-badge">CLI 对等</span>
+      </button>
+      <button class="nav-item" data-view="batch-scene">
+        <span class="nav-item-left">🧩 批量产线与场景组装</span>
+      </button>
 
-    <!-- 视图 2：版本演进树与 Diff 中心 -->
-    <section id="view-diff" class="view">
-      <div class="card">
-        <div class="filters">
-          <div>
-            <label>Asset ID</label>
-            <input id="d-asset-id" placeholder="输入 asset_id" />
-          </div>
-          <div>
-            <button class="primary" onclick="loadVersions()">加载版本演进链</button>
-          </div>
-          <div>
-            <label>基准版本 (From)</label>
-            <select id="d-from-ver"></select>
-          </div>
-          <div>
-            <label>目标版本 (To)</label>
-            <select id="d-to-ver"></select>
-          </div>
-          <div>
-            <button class="primary" onclick="runDiff()">执行 Version Diff</button>
-          </div>
+      <div class="nav-group-label">版本仓与交付管理 (Engine 2)</div>
+      <button class="nav-item" data-view="warehouse">
+        <span class="nav-item-left">📦 资产入库总仓</span>
+        <span class="nav-badge" id="nav-asset-count">0</span>
+      </button>
+      <button class="nav-item" data-view="inspector">
+        <span class="nav-item-left">🔬 三维检视与五维报告</span>
+      </button>
+      <button class="nav-item" data-view="diff">
+        <span class="nav-item-left">🌿 版本演进与 Diff</span>
+      </button>
+      <button class="nav-item" data-view="samples">
+        <span class="nav-item-left">🚀 Sample 切片与台账</span>
+        <span class="nav-badge" id="nav-dlv-count">0</span>
+      </button>
+
+      <div class="sidebar-footer">
+        <div><span class="sync-dot"></span><strong style="color:var(--text-main);">Web ↔ CLI 实时同步已就绪</strong></div>
+        <div style="margin-top:6px;">数据库引擎: <span id="sb-dialect" class="mono">detecting...</span></div>
+        <div>CAS 去重块: <span id="sb-blobs" class="mono">0</span> blobs</div>
+        <div style="margin-top:8px; color:var(--text-dim);">终端执行任意 <code>simdeliver</code> 命令将实时同步至本界面。</div>
+      </div>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="topbar-heading">总览驾驶舱 (Executive Overview)</h1>
+          <p id="topbar-subtitle">实时监控具身 3D 资产良率、版本仓存储指标与双引擎工具链就绪状态</p>
         </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="card">
-          <h3>版本演进列表 & 状态流转</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>SemVer</th>
-                <th>父版本</th>
-                <th>状态</th>
-                <th>评级</th>
-                <th>流转操作</th>
-              </tr>
-            </thead>
-            <tbody id="versions-tbody"></tbody>
-          </table>
+        <div class="topbar-actions">
+          <span class="pill-chip" id="health-chip">🟢 服务在线</span>
+          <button class="pill-chip" id="jobs-pill-btn" onclick="toggleJobDrawer(true)" style="cursor:pointer;">
+            ⚡ 任务队列 (<span id="running-jobs-count">0</span> 运行中)
+          </button>
+          <button class="btn btn-secondary btn-sm" onclick="refreshAllData()">↻ 同步刷新</button>
+          <button class="btn btn-primary btn-sm" onclick="switchView('studio')">＋ 新建 3D 生产任务</button>
         </div>
-        <div class="card">
-          <h3>跨版本 Diff & CHANGELOG</h3>
-          <pre id="diff-output">选择资产并点击「执行 Version Diff」查看指标与文件哈希变化。</pre>
-        </div>
+      </header>
+
+      <div class="content-wrap">
+        <!-- ==================== 视图 1: 总览驾驶舱 ==================== -->
+        <section id="view-overview" class="view-pane active">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">入库标准资产总数</div>
+              <div class="kpi-value" id="kpi-assets">0</div>
+              <div class="kpi-sub">黄金发布态 <strong id="kpi-published" style="color:var(--accent);">0</strong> · 可动关节 <span id="kpi-articulated">0</span></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">不可变版本快照数</div>
+              <div class="kpi-value" id="kpi-versions">0</div>
+              <div class="kpi-sub">CAS 去重对象块: <span id="kpi-blobs">0</span></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">平均五维质量得分</div>
+              <div class="kpi-value" id="kpi-score" style="color:var(--green);">0.0</div>
+              <div class="kpi-sub">Gate A/B/C 三重物理与文档门禁准入</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">定制切片 &amp; 交付单</div>
+              <div class="kpi-value" id="kpi-deliveries">0</div>
+              <div class="kpi-sub">Sample 包 <span id="kpi-samples">0</span> · 仿真器 Profile <span id="kpi-profiles">3</span></div>
+            </div>
+          </div>
+
+          <div class="grid-asymmetric">
+            <div class="card">
+              <div class="card-header">
+                <h3>最新入库三维资产 (点击直达 3D 检视台)</h3>
+                <button class="btn btn-secondary btn-sm" onclick="switchView('warehouse')">进入资产总仓 →</button>
+              </div>
+              <div id="ov-recent-assets" class="asset-cards-grid"></div>
+            </div>
+
+            <div>
+              <div class="card">
+                <div class="card-header"><h3>质量等级分布 &amp; 工具链自检</h3></div>
+                <div id="ov-grade-bars" style="margin-bottom:16px;"></div>
+                <div style="border-top:1px solid var(--border); padding-top:12px;">
+                  <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px; font-weight:600;">双引擎运行环境状态</div>
+                  <div id="ov-toolchain-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:8px;"></div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h3>最近生产与 CLI 协同轨迹</h3>
+                  <button class="btn btn-secondary btn-sm" onclick="toggleJobDrawer(true)">全部日志</button>
+                </div>
+                <div id="ov-recent-jobs"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 2: 3D 后道生产中心 (Engine 1 Studio) ==================== -->
+        <section id="view-studio" class="view-pane">
+          <div class="sub-tabs">
+            <button class="sub-tab active" onclick="switchStudioTab('run', this)">🚀 全链路生产入库 (simdeliver run)</button>
+            <button class="sub-tab" onclick="switchStudioTab('tools', this)">🩺 独立嗅探 / Doctor 修复 / 门禁校验 / 手动入库</button>
+          </div>
+
+          <!-- 子面板 A: 全链路生产 -->
+          <div id="studio-pane-run">
+            <div class="grid-asymmetric">
+              <div class="card">
+                <div class="card-header">
+                  <h3>Step 1→5 标准化生产管线配置</h3>
+                  <span class="badge status-PUBLISHED">Blender + CoACD + OpenUSD/URDF/MJCF + MuJoCo</span>
+                </div>
+
+                <div class="dropzone" id="upload-dropzone" onclick="document.getElementById('file-upload-input').click()">
+                  <input type="file" id="file-upload-input" accept=".glb,.gltf,.obj,.ply,.fbx,.yaml,.yml,.zip" style="display:none;" onchange="handleFileSelected(event)" />
+                  <div class="dropzone-title">📥 拖拽或点击上传本地粗模文件 (.glb / .obj / .ply / 多文件 .zip 包)</div>
+                  <div class="dropzone-hint" id="upload-status-hint">支持 iPhone Scaniverse / Polycam 直出扫描模型，或直接在下方选择工作区内置模型</div>
+                </div>
+
+                <div class="form-grid" style="margin-bottom:12px;">
+                  <div style="grid-column: span 2;">
+                    <label>快速选择工作区已有模型 / 上传记录</label>
+                    <select id="run-preset-select" onchange="applyPresetInput()">
+                      <option value="">-- 选择示例扫描粗模或装配体 --</option>
+                    </select>
+                  </div>
+                  <div style="grid-column: span 2;">
+                    <label>输入模型或 assembly.yaml 路径 (--input)</label>
+                    <input id="run-input-path" placeholder="如 sample_data/iphone_scans/AJ.glb" oninput="updateRunCliPreview()" />
+                  </div>
+                </div>
+
+                <div class="form-grid">
+                  <div>
+                    <label>资产 ID (--asset-id)</label>
+                    <input id="run-asset-id" placeholder="自动按文件名推导" oninput="updateRunCliPreview()" />
+                  </div>
+                  <div>
+                    <label>目标版本号 (--version)</label>
+                    <input id="run-version" value="1.0.0" oninput="updateRunCliPreview()" />
+                  </div>
+                  <div>
+                    <label>资产分类 (--category)</label>
+                    <select id="run-category" onchange="updateRunCliPreview()">
+                      <option value="tabletop">tabletop (桌面抓取单品)</option>
+                      <option value="articulated_furniture">articulated_furniture (可动关节家具)</option>
+                      <option value="scene">scene (场景级资产)</option>
+                      <option value="other">other (通用刚体)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label>物理材质密度 (--material)</label>
+                    <select id="run-material" onchange="updateRunCliPreview()"></select>
+                  </div>
+                  <div>
+                    <label>目标减面预算 (--target-faces)</label>
+                    <input id="run-faces" type="number" min="200" max="100000" step="500" value="5000" oninput="updateRunCliPreview()" />
+                  </div>
+                  <div>
+                    <label>已存在时版本递增策略</label>
+                    <select id="run-bump">
+                      <option value="minor">自动递增 Minor (如 1.0.0 → 1.1.0)</option>
+                      <option value="patch">自动递增 Patch (如 1.0.0 → 1.0.1)</option>
+                      <option value="major">自动递增 Major (如 1.0.0 → 2.0.0)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="check-row">
+                  <label class="check-label"><input type="checkbox" id="run-crop-ground" onchange="updateRunCliPreview()" /> 切除底部扫描桌面噪点 (--crop-ground)</label>
+                  <label class="check-label"><input type="checkbox" id="run-skip-render" onchange="updateRunCliPreview()" /> 跳过四视角渲染 (--skip-render)</label>
+                  <label class="check-label"><input type="checkbox" id="run-ingest" checked onchange="updateRunCliPreview()" /> PASS 后自动事务入库 (--ingest)</label>
+                  <label class="check-label"><input type="checkbox" id="run-publish" checked onchange="updateRunCliPreview()" /> 直接发布为黄金态 (--auto-publish)</label>
+                </div>
+
+                <div>
+                  <label>版本变更备注 (写入 CHANGELOG.md，可选)</label>
+                  <input id="run-notes" placeholder="如：优化减面预算至 5000 faces 并开启桌面裁剪" />
+                </div>
+
+                <div class="cli-mirror">
+                  <code id="run-cli-preview">simdeliver run --input ...</code>
+                  <button class="btn btn-secondary btn-sm" onclick="copyTextById('run-cli-preview')">复制 CLI 命令</button>
+                </div>
+
+                <div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
+                  <button class="btn btn-primary" id="btn-launch-run" onclick="submitPipelineRun()">▶ 启动全链路生产与质检</button>
+                  <button class="btn btn-secondary" onclick="quickSniffFromRunForm()">🔍 仅做 Step 1 快速嗅探</button>
+                </div>
+              </div>
+
+              <!-- 右侧实时阶段进度与终端控制台 -->
+              <div class="card">
+                <div class="card-header">
+                  <h3>实时生产监控台 (Live Stage &amp; Logs)</h3>
+                  <span class="badge status-VERIFIED" id="active-job-badge">空闲待命</span>
+                </div>
+                <div style="margin-bottom:12px;">
+                  <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px;">
+                    <span id="active-job-stage" style="color:var(--text-muted);">提交任务后在此实时展示 5 阶段流水线进度</span>
+                    <span id="active-job-pct" class="mono">0%</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" id="active-job-bar" style="width:0%;"></div>
+                  </div>
+                </div>
+                <div class="console-box" id="active-job-console">等待任务启动...
+提示：你既可以点击左侧「启动全链路生产与质检」在浏览器内异步执行，也可以复制上方的等价 CLI 命令在终端运行，两者产出完全互通！</div>
+                <div id="active-job-result-box" style="margin-top:12px;"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 子面板 B: 独立 CLI 工具箱 -->
+          <div id="studio-pane-tools" style="display:none;">
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-header"><h3>1. Step 1 粗模尺度与断链嗅探 (simdeliver ingest)</h3></div>
+                <div class="form-grid">
+                  <div style="grid-column: span 2;">
+                    <label>粗模路径</label>
+                    <input id="tool-sniff-path" placeholder="sample_data/synthetic_upstream/mug_raw.glb" />
+                  </div>
+                  <div>
+                    <label>分类</label>
+                    <select id="tool-sniff-cat">
+                      <option value="tabletop">tabletop</option>
+                      <option value="articulated_furniture">articulated_furniture</option>
+                      <option value="scene">scene</option>
+                    </select>
+                  </div>
+                  <div>
+                    <button class="btn btn-primary" onclick="runToolSniff()">执行基线嗅探</button>
+                  </div>
+                </div>
+                <pre class="code-block" id="tool-sniff-out" style="margin-top:12px;">输出单位推断系数、包围盒、连通块与贴图完整性画像。</pre>
+              </div>
+
+              <div class="card">
+                <div class="card-header"><h3>2. Compatibility Doctor 跨平台诊断修复 (simdeliver doctor)</h3></div>
+                <div class="form-grid">
+                  <div style="grid-column: span 2;">
+                    <label>选择或输入交付目录 (--dir)</label>
+                    <input id="tool-pkg-dir" list="pkg-dirs-datalist" placeholder="deliveries/aj_v1" />
+                    <datalist id="pkg-dirs-datalist"></datalist>
+                  </div>
+                  <div>
+                    <label class="check-label" style="margin-top:24px;"><input type="checkbox" id="tool-doc-fix" checked /> 自动修复路径问题</label>
+                  </div>
+                  <div style="display:flex; gap:8px;">
+                    <button class="btn btn-primary" onclick="runToolDoctor()">Doctor 诊断</button>
+                    <button class="btn btn-secondary" onclick="runToolValidate()">Gate C 校验</button>
+                  </div>
+                </div>
+                <pre class="code-block" id="tool-doc-out" style="margin-top:12px;">支持检测绝对路径残留、Linux 大小写敏感失配、惯量正定性与 SHA-256 文档一致性。</pre>
+              </div>
+
+              <div class="card" style="grid-column: 1 / -1;">
+                <div class="card-header"><h3>3. 既有标准化目录手动注册入库 (simdeliver warehouse-ingest)</h3></div>
+                <div class="form-grid">
+                  <div style="grid-column: span 2;">
+                    <label>标准化包目录 (--dir)</label>
+                    <input id="tool-wh-dir" list="pkg-dirs-datalist" placeholder="deliveries/aj_v1" />
+                  </div>
+                  <div>
+                    <label>指定 SemVer (留空自动递增)</label>
+                    <input id="tool-wh-ver" placeholder="可选，如 1.2.0" />
+                  </div>
+                  <div>
+                    <label>递增级别 (--bump)</label>
+                    <select id="tool-wh-bump">
+                      <option value="minor">minor</option>
+                      <option value="patch">patch</option>
+                      <option value="major">major</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="check-label"><input type="checkbox" id="tool-wh-pub" checked /> 直接设为 PUBLISHED</label>
+                  </div>
+                  <div>
+                    <button class="btn btn-primary" onclick="runToolWarehouseIngest()">注册至版本仓</button>
+                  </div>
+                </div>
+                <div id="tool-wh-out" style="margin-top:10px; font-size:13px;"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 3: 批量产线与多物体场景组装 ==================== -->
+        <section id="view-batch-scene" class="view-pane">
+          <div class="grid-2">
+            <!-- 左：批量良率产线 -->
+            <div class="card">
+              <div class="card-header">
+                <h3>🏭 多进程批量标准化产线 (simdeliver batch-run)</h3>
+                <span class="badge status-VERIFIED">异常隔离 + 断点续跑 + FPY 良率报表</span>
+              </div>
+              <div class="form-grid">
+                <div style="grid-column: span 2;">
+                  <label>批量输入目录 (--input-dir)</label>
+                  <input id="batch-in-dir" list="batch-dirs-datalist" value="sample_data/synthetic_upstream" />
+                  <datalist id="batch-dirs-datalist"></datalist>
+                </div>
+                <div>
+                  <label>并发进程数 (-w)</label>
+                  <input id="batch-workers" type="number" min="1" max="8" value="2" />
+                </div>
+                <div>
+                  <label>目标面数</label>
+                  <input id="batch-faces" type="number" value="5000" />
+                </div>
+              </div>
+              <div class="check-row">
+                <label class="check-label"><input type="checkbox" id="batch-resume" checked /> 断点续跑跳过已 PASS (--resume)</label>
+                <label class="check-label"><input type="checkbox" id="batch-skip-render" /> 跳过渲染提速</label>
+                <label class="check-label"><input type="checkbox" id="batch-auto-ingest" checked /> 自动将 PASS 资产入库</label>
+              </div>
+              <button class="btn btn-primary" onclick="submitBatchRun()">▶ 启动批量良率管线</button>
+              <div id="batch-result-panel" style="margin-top:14px;"></div>
+            </div>
+
+            <!-- 右：可视化多物体语义场景组装 -->
+            <div class="card">
+              <div class="card-header">
+                <h3>🌐 多物体语义场景组装器 (simdeliver assemble-scene)</h3>
+                <span class="badge status-PUBLISHED">OpenUSD + MuJoCo 组合导出</span>
+              </div>
+              <div class="form-grid" style="margin-bottom:12px;">
+                <div>
+                  <label>场景 ID (scene_id)</label>
+                  <input id="scene-id" value="tabletop_demo_scene" />
+                </div>
+                <div style="grid-column: span 2;">
+                  <label>场景说明</label>
+                  <input id="scene-desc" value="具身抓取多物体桌面测试场景 (Z-up, meter)" />
+                </div>
+              </div>
+
+              <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:12px;">
+                <div style="font-size:12px; font-weight:600; color:var(--accent); margin-bottom:8px;">添加仓内资产实例到场景</div>
+                <div class="form-grid">
+                  <div>
+                    <label>仓内资产版本 (asset@semver)</label>
+                    <select id="scene-asset-select"></select>
+                  </div>
+                  <div>
+                    <label>实例名 (instance_id)</label>
+                    <input id="scene-inst-id" value="obj_01" />
+                  </div>
+                  <div>
+                    <label>语义类别 (semantic_class)</label>
+                    <input id="scene-sem-class" value="graspable_object" />
+                  </div>
+                  <div>
+                    <label>位姿 X,Y,Z (m)</label>
+                    <input id="scene-xyz" value="0.0, 0.0, 0.02" />
+                  </div>
+                  <div>
+                    <label>可操作标签 (逗号分隔)</label>
+                    <input id="scene-affordance" value="graspable, pick_and_place" />
+                  </div>
+                  <div>
+                    <button class="btn btn-secondary" onclick="addSceneObjectRow()">＋ 加入场景清单</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="scene-objects-list" style="margin-bottom:12px;"></div>
+
+              <div style="display:flex; gap:10px; align-items:center;">
+                <button class="btn btn-primary" onclick="submitAssembleScene()">⚡ 一键组装 USD + MJCF 语义场景</button>
+              </div>
+              <div id="scene-assemble-out" style="margin-top:12px;"></div>
+
+              <div style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+                <div style="font-size:12px; color:var(--text-muted); font-weight:600; margin-bottom:8px;">已生成的场景包列表</div>
+                <div id="scenes-history-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 4: 资产入库总仓 ==================== -->
+        <section id="view-warehouse" class="view-pane">
+          <div class="card">
+            <div class="card-header">
+              <h3>PostgreSQL JSONB 多维组合检索引擎</h3>
+              <div class="sub-tabs" style="margin-bottom:0;">
+                <button class="sub-tab active" id="wh-mode-cards" onclick="setWarehouseLayout('cards')">🖼️ 预览卡片视图</button>
+                <button class="sub-tab" id="wh-mode-table" onclick="setWarehouseLayout('table')">📋 紧凑表格视图</button>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label>关键词检索</label>
+                <input id="f-search" placeholder="asset_id / 名称" oninput="loadAssets()" />
+              </div>
+              <div>
+                <label>资产分类</label>
+                <select id="f-category" onchange="loadAssets()">
+                  <option value="">全部</option>
+                  <option value="tabletop">tabletop</option>
+                  <option value="articulated_furniture">articulated_furniture</option>
+                  <option value="scene">scene</option>
+                  <option value="other">other</option>
+                </select>
+              </div>
+              <div>
+                <label>质量评级</label>
+                <select id="f-grade" onchange="loadAssets()">
+                  <option value="">全部</option>
+                  <option value="S">S 级 (≥97)</option>
+                  <option value="A">A 级 (≥90)</option>
+                  <option value="B">B 级 (≥75)</option>
+                </select>
+              </div>
+              <div>
+                <label>关节属性</label>
+                <select id="f-articulated" onchange="loadAssets()">
+                  <option value="">全部</option>
+                  <option value="true">含可动关节</option>
+                  <option value="false">刚体单品</option>
+                </select>
+              </div>
+              <div>
+                <label>凸包数上限 (Hulls)</label>
+                <input id="f-hulls" type="number" min="1" placeholder="如 16" />
+              </div>
+              <div>
+                <label>视觉面数上限 (Faces)</label>
+                <input id="f-faces" type="number" min="1" placeholder="如 10000" />
+              </div>
+              <div>
+                <label>最低质量得分</label>
+                <input id="f-min-score" type="number" min="0" max="100" placeholder="如 90" />
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-primary" onclick="loadAssets()">执行 JSONB 筛选</button>
+                <button class="btn btn-secondary" onclick="resetAssetFilters()">重置</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="wh-cards-container" class="asset-cards-grid"></div>
+
+          <div id="wh-table-container" class="card" style="display:none;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Asset ID &amp; 名称</th>
+                  <th>分类 / 拓扑</th>
+                  <th>推荐版本</th>
+                  <th>生命周期</th>
+                  <th>五维评级 / 得分</th>
+                  <th>视觉面数 / 凸包数</th>
+                  <th>快捷操作</th>
+                </tr>
+              </thead>
+              <tbody id="assets-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 5: 三维检视与五维质量报告中心 ==================== -->
+        <section id="view-inspector" class="view-pane">
+          <div class="card">
+            <div class="form-grid">
+              <div>
+                <label>选择入库资产 (Asset ID)</label>
+                <select id="q-asset-select" onchange="onInspectorAssetChanged()"></select>
+              </div>
+              <div>
+                <label>选择版本快照 (SemVer)</label>
+                <select id="q-semver-select" onchange="loadQualityDetail()"></select>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; grid-column: span 2;">
+                <button class="btn btn-primary" onclick="loadQualityDetail()">🔬 刷新三维检视与五维报告</button>
+                <button class="btn btn-secondary" onclick="jumpToSliceFromInspector()">🚀 切出定制 Sample 包</button>
+                <a class="btn btn-secondary" href="/api/schemas/manifest.schema.json" target="_blank">manifest.schema</a>
+                <a class="btn btn-secondary" href="/api/schemas/quality_report.schema.json" target="_blank">quality_report.schema</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-asymmetric" id="inspector-main-grid">
+            <!-- 左：交互式 3D 视口 + 四视角标准渲染 -->
+            <div class="card">
+              <div class="card-header">
+                <h3>交互式 3D 网格视口 &amp; 四视角标准渲染图</h3>
+                <div id="inspector-3d-links" style="display:flex; gap:8px;"></div>
+              </div>
+              <div id="inspector-viewer-stage"></div>
+              <div id="preview-gallery" class="preview-strip"></div>
+            </div>
+
+            <!-- 右：可视化五维评分卡 + Before/After 对比 -->
+            <div class="card">
+              <div class="card-header">
+                <h3>五维数据质量评估仪表盘</h3>
+                <span id="inspector-grade-badge"></span>
+              </div>
+              <div id="inspector-ba-cards" style="margin-bottom:14px;"></div>
+              <div id="inspector-5d-bars"></div>
+              <div id="inspector-issues-box" style="margin-top:12px;"></div>
+            </div>
+          </div>
+
+          <!-- 底部多标签资产包浏览器 -->
+          <div class="card">
+            <div class="sub-tabs">
+              <button class="sub-tab active" onclick="switchInspectorSubTab('files', this)">📁 随包全文件清单与 CAS 下载</button>
+              <button class="sub-tab" onclick="switchInspectorSubTab('readme', this)">📄 交付规格文档 (DELIVERY_README.md)</button>
+              <button class="sub-tab" onclick="switchInspectorSubTab('html-report', this)">📊 独立 HTML 体检报告预览</button>
+              <button class="sub-tab" onclick="switchInspectorSubTab('raw-json', this)">🧾 原始 Manifest &amp; Quality JSON</button>
+            </div>
+            <div id="insp-tab-files"></div>
+            <div id="insp-tab-readme" style="display:none;"><pre class="code-block" id="insp-readme-content"></pre></div>
+            <div id="insp-tab-html-report" style="display:none;">
+              <iframe id="insp-html-iframe" style="width:100%; height:520px; border:1px solid var(--border); border-radius:8px; background:#fff;"></iframe>
+            </div>
+            <div id="insp-tab-raw-json" style="display:none;"><pre class="code-block" id="qr-json-output"></pre></div>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 6: 版本演进与可视化 Diff ==================== -->
+        <section id="view-diff" class="view-pane">
+          <div class="card">
+            <div class="form-grid">
+              <div>
+                <label>选择资产 (Asset ID)</label>
+                <select id="d-asset-select" onchange="loadVersions()"></select>
+              </div>
+              <div>
+                <label>基准版本 (From)</label>
+                <select id="d-from-ver"></select>
+              </div>
+              <div>
+                <label>目标版本 (To)</label>
+                <select id="d-to-ver"></select>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-primary" onclick="runDiff()">⚖️ 执行跨版本 Diff</button>
+                <button class="btn btn-secondary" onclick="loadVersions()">↻ 刷新版本链</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>SemVer 版本演进树 &amp; 状态机流转</h3>
+                <span class="mono" style="color:var(--text-muted);">STAGED → VERIFIED → PUBLISHED → DEPRECATED</span>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>版本号</th>
+                    <th>血缘父版本</th>
+                    <th>当前状态</th>
+                    <th>质量分</th>
+                    <th>状态机流转操作</th>
+                  </tr>
+                </thead>
+                <tbody id="versions-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h3>指标增量对比 &amp; 自动 CHANGELOG.md</h3></div>
+              <div id="diff-delta-cards" style="margin-bottom:12px;"></div>
+              <pre class="code-block" id="diff-output">选择具有多个版本的资产并点击「执行跨版本 Diff」对比面数、凸包、质量分与文件 SHA-256 变更。</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== 视图 7: Sample 定制切片与客户交付台账 ==================== -->
+        <section id="view-samples" class="view-pane">
+          <div class="card">
+            <div class="card-header">
+              <h3>售前客户仿真器 Profile 一键切片器 (simdeliver export-sample)</h3>
+              <span class="badge status-VERIFIED">自动执行 Gate C SHA-256 反查 + 确定性 .tar.gz</span>
+            </div>
+
+            <label>1. 点击选择目标客户仿真器规格 Profile</label>
+            <div id="profile-cards-box" class="profile-cards"></div>
+
+            <div class="form-grid">
+              <div>
+                <label>资产 ID</label>
+                <select id="s-asset-select" onchange="onSampleAssetChanged()"></select>
+              </div>
+              <div>
+                <label>版本号 (SemVer)</label>
+                <select id="s-semver-select" onchange="updateSampleCliPreview()"></select>
+              </div>
+              <div>
+                <label>切片类型</label>
+                <select id="s-sample-type" onchange="updateSampleCliPreview()">
+                  <option value="CLIENT_CUSTOM">CLIENT_CUSTOM (客户定制包)</option>
+                  <option value="GOLDEN_STANDARD">GOLDEN_STANDARD (黄金标准样包)</option>
+                </select>
+              </div>
+              <div>
+                <label>客户名称 (填写后自动记入交付台账)</label>
+                <input id="s-client" placeholder="如 GalaxyBot / Unitree / AgiBot" oninput="updateSampleCliPreview()" />
+              </div>
+              <div>
+                <label>交付用途</label>
+                <input id="s-purpose" value="POC售前测试" oninput="updateSampleCliPreview()" />
+              </div>
+              <div>
+                <button class="btn btn-primary" onclick="exportSample()">🎁 切出定制 .tar.gz 并登记台账</button>
+              </div>
+            </div>
+
+            <div class="cli-mirror">
+              <code id="sample-cli-preview">simdeliver export-sample ...</code>
+              <button class="btn btn-secondary btn-sm" onclick="copyTextById('sample-cli-preview')">复制 CLI 命令</button>
+            </div>
+            <div id="sample-export-status" style="margin-top:12px; font-size:13px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>客户交付溯源台账 (Delivery Ledger)</h3>
+              <div style="display:flex; gap:8px;">
+                <input id="dlv-filter-client" placeholder="按客户名称模糊检索..." style="width:220px;" oninput="loadDeliveries()" />
+                <button class="btn btn-secondary btn-sm" onclick="loadDeliveries()">检索</button>
+              </div>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>交付流水号</th>
+                  <th>客户名称</th>
+                  <th>资产版本</th>
+                  <th>仿真器 Profile</th>
+                  <th>交付用途</th>
+                  <th>Gate C 核验</th>
+                  <th>归档 SHA-256</th>
+                  <th>交付时间 / 下载</th>
+                </tr>
+              </thead>
+              <tbody id="deliveries-tbody"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
+  </div>
 
-    <!-- 视图 3：质量报告与 Schema 检视器 -->
-    <section id="view-quality" class="view">
-      <div class="card">
-        <div class="filters">
-          <div>
-            <label>Asset ID</label>
-            <input id="q-asset-id" placeholder="asset_id" />
-          </div>
-          <div>
-            <label>SemVer</label>
-            <input id="q-semver" placeholder="如 1.0.0" />
-          </div>
-          <div>
-            <button class="primary" onclick="loadQualityDetail()">检视五维报告</button>
-          </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <a class="secondary" href="/api/schemas/manifest.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">manifest.schema.json</a>
-            <a class="secondary" href="/api/schemas/quality_report.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">quality_report.schema.json</a>
-            <a class="secondary" href="/api/schemas/asset_version.schema.json" target="_blank" style="text-decoration:none; padding:8px 10px;">asset_version.schema.json</a>
-          </div>
-        </div>
+  <!-- 右侧滑出式全局任务队列与实时日志抽屉 -->
+  <div class="drawer-backdrop" id="drawer-backdrop" onclick="toggleJobDrawer(false)"></div>
+  <aside class="job-drawer" id="job-drawer">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+      <div>
+        <h3 style="margin:0; font-size:16px;">⚡ 全局任务与 CLI 轨迹中心</h3>
+        <div style="font-size:12px; color:var(--text-muted);">实时展示 Web 后台流水线与终端 CLI 执行记录</div>
       </div>
+      <button class="btn btn-secondary btn-sm" onclick="toggleJobDrawer(false)">✕ 关闭</button>
+    </div>
+    <div id="drawer-jobs-list" style="flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px;"></div>
+  </aside>
 
-      <div class="card">
-        <h3>4 视角标准渲染预览</h3>
-        <div id="preview-gallery" class="preview-grid"></div>
-      </div>
+  <div class="toast-stack" id="toast-stack"></div>
 
-      <div class="card">
-        <h3>五维质量报告详情 (JSON)</h3>
-        <pre id="qr-json-output">请选择资产版本加载五维体检报告。</pre>
-      </div>
-    </section>
-
-    <!-- 视图 4：Sample 库、售前定制切片与交付台账 -->
-    <section id="view-samples" class="view">
-      <div class="card">
-        <h3>售前定制 Sample 一键切片器</h3>
-        <div class="filters">
-          <div>
-            <label>Asset ID</label>
-            <input id="s-asset-id" placeholder="如 mug_raw" />
-          </div>
-          <div>
-            <label>SemVer</label>
-            <input id="s-semver" placeholder="如 1.0.0" />
-          </div>
-          <div>
-            <label>客户仿真器 Profile</label>
-            <select id="s-profile"></select>
-          </div>
-          <div>
-            <label>客户名称 (自动写台账)</label>
-            <input id="s-client" placeholder="如 GalaxyBot Robotics" />
-          </div>
-          <div>
-            <label>交付用途</label>
-            <input id="s-purpose" value="POC售前测试" />
-          </div>
-          <div>
-            <button class="primary" onclick="exportSample()">切出定制 Sample 包</button>
-          </div>
-        </div>
-        <div id="sample-export-status" style="margin-top:10px; font-size:13px;"></div>
-      </div>
-
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-          <h3>客户交付溯源台账 (Delivery Ledger)</h3>
-          <div style="display:flex; gap:8px;">
-            <input id="dlv-filter-client" placeholder="按客户名检索" style="width:200px;" />
-            <button class="secondary" onclick="loadDeliveries()">检索台账</button>
-          </div>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Delivery ID</th>
-              <th>客户名称</th>
-              <th>资产 & 版本</th>
-              <th>Profile</th>
-              <th>用途</th>
-              <th>Gate C</th>
-              <th>包 SHA256</th>
-              <th>下载</th>
-            </tr>
-          </thead>
-          <tbody id="deliveries-tbody"></tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <script>
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => switchView(btn.dataset.view));
-    });
-
-    function switchView(name) {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-      document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-    }
-
-    async function loadAssets() {
-      const p = new URLSearchParams();
-      const search = document.getElementById('f-search').value.trim();
-      const cat = document.getElementById('f-category').value;
-      const grade = document.getElementById('f-grade').value;
-      const art = document.getElementById('f-articulated').value;
-      const hulls = document.getElementById('f-hulls').value;
-      const faces = document.getElementById('f-faces').value;
-      if (search) p.set('search', search);
-      if (cat) p.set('category', cat);
-      if (grade) p.set('qa_grade', grade);
-      if (art) p.set('is_articulated', art);
-      if (hulls) p.set('max_convex_hulls', hulls);
-      if (faces) p.set('max_faces', faces);
-
-      const res = await fetch('/api/assets?' + p.toString());
-      const rows = await res.json();
-      const tbody = document.getElementById('assets-tbody');
-      tbody.innerHTML = rows.map(r => `
-        <tr>
-          <td class="mono"><strong>${r.asset.asset_id}</strong><br/><span style="color:var(--muted)">${r.asset.name}</span></td>
-          <td>${r.asset.category}</td>
-          <td>${r.asset.is_articulated ? '可动关节' : '刚体'}</td>
-          <td class="mono">v${r.latest_version.semver} (${r.version_count}版)</td>
-          <td><span class="badge status-${r.latest_version.lifecycle_status}">${r.latest_version.lifecycle_status}</span></td>
-          <td><span class="badge grade-${r.latest_version.qa_grade}">${r.latest_version.qa_grade}</span> ${r.latest_version.qa_score.toFixed(1)}</td>
-          <td class="mono">${r.latest_version.visual_faces} faces / ${r.latest_version.collision_hulls} hulls</td>
-          <td>
-            <button class="secondary" onclick="inspectAsset('${r.asset.asset_id}', '${r.latest_version.semver}')">报告</button>
-            <button class="secondary" onclick="openDiff('${r.asset.asset_id}')">版本</button>
-            <button class="secondary" onclick="prefillSample('${r.asset.asset_id}', '${r.latest_version.semver}')">切片</button>
-          </td>
-        </tr>
-      `).join('') || '<tr><td colspan="8" style="color:var(--muted);">暂无入库资产</td></tr>';
-    }
-
-    function openDiff(assetId) {
-      document.getElementById('d-asset-id').value = assetId;
-      switchView('diff');
-      loadVersions();
-    }
-
-    function inspectAsset(assetId, semver) {
-      document.getElementById('q-asset-id').value = assetId;
-      document.getElementById('q-semver').value = semver;
-      switchView('quality');
-      loadQualityDetail();
-    }
-
-    function prefillSample(assetId, semver) {
-      document.getElementById('s-asset-id').value = assetId;
-      document.getElementById('s-semver').value = semver;
-      switchView('samples');
-    }
-
-    async function loadVersions() {
-      const assetId = document.getElementById('d-asset-id').value.trim();
-      if (!assetId) return;
-      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
-      if (!res.ok) { alert('未找到资产: ' + assetId); return; }
-      const versions = await res.json();
-      const tbody = document.getElementById('versions-tbody');
-      tbody.innerHTML = versions.map(v => `
-        <tr>
-          <td class="mono">v${v.semver}</td>
-          <td class="mono">${v.parent_semver ? 'v' + v.parent_semver : '-'}</td>
-          <td><span class="badge status-${v.lifecycle_status}">${v.lifecycle_status}</span></td>
-          <td><span class="badge grade-${v.qa_grade}">${v.qa_grade}</span> ${v.qa_score.toFixed(1)}</td>
-          <td>
-            ${v.lifecycle_status === 'VERIFIED' ? `<button class="secondary" onclick="setStatus('${assetId}','${v.semver}','PUBLISHED')">发布 PUBLISHED</button>` : ''}
-            ${v.lifecycle_status !== 'DEPRECATED' ? `<button class="danger" onclick="setStatus('${assetId}','${v.semver}','DEPRECATED')">废弃</button>` : ''}
-          </td>
-        </tr>
-      `).join('');
-
-      const opts = versions.map(v => `<option value="${v.semver}">v${v.semver}</option>`).join('');
-      document.getElementById('d-from-ver').innerHTML = opts;
-      document.getElementById('d-to-ver').innerHTML = opts;
-      if (versions.length >= 2) {
-        document.getElementById('d-from-ver').value = versions[1].semver;
-        document.getElementById('d-to-ver').value = versions[0].semver;
-      }
-    }
-
-    async function setStatus(assetId, semver, targetStatus) {
-      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/status`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({target_status: targetStatus})
-      });
-      if (!res.ok) { alert(await res.text()); return; }
-      loadVersions();
-      loadAssets();
-    }
-
-    async function runDiff() {
-      const assetId = document.getElementById('d-asset-id').value.trim();
-      const fromVer = document.getElementById('d-from-ver').value;
-      const toVer = document.getElementById('d-to-ver').value;
-      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/diff?from_ver=${fromVer}&to_ver=${toVer}`);
-      const data = await res.json();
-      document.getElementById('diff-output').textContent = data.changelog_md || JSON.stringify(data, null, 2);
-    }
-
-    async function loadQualityDetail() {
-      const assetId = document.getElementById('q-asset-id').value.trim();
-      const semver = document.getElementById('q-semver').value.trim();
-      if (!assetId || !semver) return;
-      const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${semver}`);
-      if (!res.ok) { alert('未找到版本'); return; }
-      const data = await res.json();
-      document.getElementById('qr-json-output').textContent = JSON.stringify(data.quality_report, null, 2);
-
-      const views = Object.keys(data.manifest.exports?.previews || {});
-      const glbPath = data.manifest.exports?.visual_glb;
-      const rrdEntry = (data.manifest.files || []).find(f => f.path.endsWith('.rrd'));
-      const modelViewerHtml = glbPath ? `
-        <div style="grid-column: 1 / -1; background: var(--panel-alt); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <span style="font-size:13px; color:var(--accent); font-weight:600;">交互式 3D 资产预览 (GLB)</span>
-            ${rrdEntry ? `<a href="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/file/${rrdEntry.path}" download style="font-size:12px; color:var(--green);">下载 Rerun 物理冒烟回放 (.rrd)</a>` : ''}
-          </div>
-          <model-viewer src="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/file/${glbPath}" camera-controls auto-rotate style="width:100%; height:300px; background:#0b1120; border-radius:6px;"></model-viewer>
-        </div>` : '';
-      document.getElementById('preview-gallery').innerHTML = modelViewerHtml + (views.map(v => `
-        <div class="preview-box">
-          <img src="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/previews/${v}.png" alt="${v}" />
-          <div style="font-size:12px; color:var(--muted); margin-top:4px;">${v}</div>
-        </div>
-      `).join('') || '<div style="color:var(--muted)">该版本未包含渲染预览图</div>');
-    }
-
-    async function loadProfiles() {
-      const res = await fetch('/api/profiles');
-      const profiles = await res.json();
-      document.getElementById('s-profile').innerHTML = profiles.map(p =>
-        `<option value="${p.profile_id}">${p.display_name} (${p.profile_id})</option>`
-      ).join('');
-    }
-
-    async function exportSample() {
-      const payload = {
-        asset_id: document.getElementById('s-asset-id').value.trim(),
-        semver: document.getElementById('s-semver').value.trim(),
-        profile_id: document.getElementById('s-profile').value,
-        client_name: document.getElementById('s-client').value.trim() || null,
-        purpose: document.getElementById('s-purpose').value.trim() || 'POC售前测试',
-      };
-      const res = await fetch('/api/samples/export', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      const box = document.getElementById('sample-export-status');
-      if (!res.ok) {
-        box.innerHTML = `<span style="color:var(--red);">切片失败: ${data.detail}</span>`;
-        return;
-      }
-      box.innerHTML = `<span style="color:var(--green);">切片成功！Sample ID: <code class="mono">${data.sample.sample_id}</code></span> · <a href="/api/samples/${data.sample.sample_id}/download" style="color:var(--accent);">点击下载 .tar.gz</a>`;
-      loadDeliveries();
-    }
-
-    async function loadDeliveries() {
-      const client = document.getElementById('dlv-filter-client').value.trim();
-      const q = client ? `?client_name=${encodeURIComponent(client)}` : '';
-      const res = await fetch('/api/deliveries' + q);
-      const rows = await res.json();
-      document.getElementById('deliveries-tbody').innerHTML = rows.map(r => `
-        <tr>
-          <td class="mono">${r.delivery_id}</td>
-          <td><strong>${r.client_name}</strong></td>
-          <td class="mono">${r.asset_id} v${r.semver}</td>
-          <td class="mono">${r.client_profile}</td>
-          <td>${r.purpose}</td>
-          <td>${r.doc_gate_verified ? '<span class="badge grade-A">PASS</span>' : 'FAIL'}</td>
-          <td class="mono">${r.archive_sha256.slice(0, 12)}...</td>
-          <td><a class="secondary" href="/api/samples/${r.sample_id}/download" style="text-decoration:none;">下载包</a></td>
-        </tr>
-      `).join('') || '<tr><td colspan="8" style="color:var(--muted);">暂无客户交付记录</td></tr>';
-    }
-
-    loadAssets();
-    loadProfiles();
-    loadDeliveries();
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

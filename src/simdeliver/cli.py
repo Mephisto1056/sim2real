@@ -3,34 +3,50 @@
 模块名称：src/simdeliver/cli.py
 
 功能概述：
-    - SimDeliver 统一命令行总入口，调度后道生产管线、Schema 导出及版本仓管理命令
-    - 当前已接入 `export-schemas`（导出 Draft 2020-12 JSON Schema）与 `ingest`（Step 1 粗模接入与基线画像）
+    - SimDeliver 统一命令行总入口，调度引擎一后道生产管线、Schema 导出、引擎二版本仓管理及后台 Web 守护进程
+    - 默认在执行任意 CLI 操作时无感自动拉起后台全栈 Web 工作台（`http://127.0.0.1:8000`），并将 CLI 执行轨迹同步至
+      共享任务历史，实现“浏览器直接输入网址即可操作，前端与 CLI 完全双向互通”
 
 对外接口清单 (Public Interfaces)：
     - Func `build_parser() -> argparse.ArgumentParser`: 构建顶层 CLI 参数解析器
     - Func `main(argv: list[str] | None = None) -> int`: CLI 主入口函数
 
 独立运行方式 (Standalone Execution)：
-    simdeliver export-schemas
-    simdeliver ingest --input sample_data/synthetic_upstream/mug_raw.glb --category tabletop
+    simdeliver up
+    simdeliver run --input sample_data/synthetic_upstream/mug_raw.glb --output-dir deliveries/mug_v1 --ingest --auto-publish
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import shlex
+import time
+import webbrowser
 from pathlib import Path
 
 from simdeliver import __version__
 from simdeliver.batch import run_batch_pipeline
 from simdeliver.blender_ops import standardize_from_ingest
-from simdeliver.scene import assemble_scene_from_yaml
 from simdeliver.config import get_settings
+from simdeliver.daemon import (
+    ensure_workbench_running,
+    get_workbench_status,
+    install_macos_launch_agent,
+    read_workbench_logs,
+    render_macos_launchd_plist,
+    start_workbench_daemon,
+    stop_workbench_daemon,
+    uninstall_macos_launch_agent,
+)
 from simdeliver.doctor import diagnose_and_fix
 from simdeliver.ingest import ingest_asset
 from simdeliver.models.schema_export import export_all_schemas
 from simdeliver.packager import export_custom_sample
 from simdeliver.pipeline import run_production_pipeline
+from simdeliver.registry_app.jobs import record_cli_job_event
+from simdeliver.scene import assemble_scene_from_yaml
 from simdeliver.sim_export import run_sim_export
 from simdeliver.warehouse import WarehouseService, init_db
 
@@ -41,222 +57,26 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+_CATEGORY_CHOICES = ["tabletop", "articulated_furniture", "scene", "other"]
+
 
 def build_parser() -> argparse.ArgumentParser:
     """构建顶层 `simdeliver` 命令行参数解析器。"""
     parser = argparse.ArgumentParser(
         prog="simdeliver",
-        description="SimDeliver: Embodied 3D Data Standardization & Versioned Warehouse CLI",
+        description="SimDeliver: Embodied 3D Data Standardization, Warehouse & Auto-Started Web Studio CLI",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--no-auto-web",
+        action="store_true",
+        help="禁止在当前 CLI 命令执行时自动检测或拉起后台 Web 前端守护进程。",
+    )
 
     subparsers = parser.add_subparsers(dest="command")
-
-    export_cmd = subparsers.add_parser(
-        "export-schemas",
-        help="Export Draft 2020-12 JSON Schema files for core contracts.",
-    )
-    export_cmd.add_argument(
-        "--output-dir",
-        type=Path,
-        default=None,
-        help="Target directory for *.schema.json files (defaults to settings.schemas_dir).",
-    )
-
-    ingest_cmd = subparsers.add_parser(
-        "ingest",
-        help="Step 1: Sniff coarse mesh unit/textures and capture baseline topology metrics.",
-    )
-    ingest_cmd.add_argument(
-        "--input",
-        "-i",
-        type=Path,
-        required=True,
-        help="Path to raw mesh (.glb/.gltf/.obj/.ply) or assembly.yaml.",
-    )
-    ingest_cmd.add_argument(
-        "--asset-id",
-        type=str,
-        default=None,
-        help="Optional asset identifier override.",
-    )
-    ingest_cmd.add_argument(
-        "--category",
-        type=str,
-        default="tabletop",
-        choices=["tabletop", "articulated_furniture", "scene", "other"],
-        help="Asset category used for unit scale heuristics.",
-    )
-    ingest_cmd.add_argument(
-        "--output",
-        "-o",
-        type=Path,
-        default=None,
-        help="Optional output path for baseline report JSON.",
-    )
-
-    std_cmd = subparsers.add_parser(
-        "standardize",
-        help="Step 2: Run headless Blender standardization and 4-view preview rendering.",
-    )
-    std_cmd.add_argument("--input", "-i", type=Path, required=True, help="Raw mesh or assembly.yaml.")
-    std_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Output stage directory.")
-    std_cmd.add_argument(
-        "--category",
-        type=str,
-        default="tabletop",
-        choices=["tabletop", "articulated_furniture", "scene", "other"],
-        help="Asset category used for unit scale heuristics.",
-    )
-    std_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
-    std_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
-    std_cmd.add_argument("--crop-ground", action="store_true", help="Crop bottom ground scan plane.")
-
-    sim_cmd = subparsers.add_parser(
-        "export-sim",
-        help="Step 1-3: Ingest, Blender standardize, CoACD decompose, and export USD/URDF/MJCF.",
-    )
-    sim_cmd.add_argument("--input", "-i", type=Path, required=True, help="Raw mesh or assembly.yaml.")
-    sim_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Output stage directory.")
-    sim_cmd.add_argument(
-        "--category",
-        type=str,
-        default="tabletop",
-        choices=["tabletop", "articulated_furniture", "scene", "other"],
-        help="Asset category used for unit scale heuristics.",
-    )
-    sim_cmd.add_argument("--material", type=str, default="default", help="Default material density key.")
-    sim_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
-    sim_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
-    sim_cmd.add_argument("--crop-ground", action="store_true", help="Crop bottom ground scan plane.")
-
-    doc_cmd = subparsers.add_parser(
-        "doctor",
-        help="Step 4a: Diagnose and auto-fix cross-platform paths and physics issues.",
-    )
-    doc_cmd.add_argument("--dir", "-d", type=Path, required=True, help="Stage/package directory to check.")
-    doc_cmd.add_argument("--no-fix", action="store_true", help="Diagnose only without modifying files.")
-
-    run_cmd = subparsers.add_parser(
-        "run",
-        help="Run full Engine A pipeline (Step 1->5: ingest, Blender, CoACD, Doctor, QA gates, reports).",
-    )
-    run_cmd.add_argument("--input", "-i", type=Path, required=True, help="Raw mesh or assembly.yaml.")
-    run_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Output package directory.")
-    run_cmd.add_argument("--asset-id", type=str, default=None, help="Optional asset identifier.")
-    run_cmd.add_argument("--version", type=str, default="1.0.0", help="SemVer version string (default 1.0.0).")
-    run_cmd.add_argument(
-        "--category",
-        type=str,
-        default="tabletop",
-        choices=["tabletop", "articulated_furniture", "scene", "other"],
-        help="Asset category used for unit scale heuristics.",
-    )
-    run_cmd.add_argument("--material", type=str, default="default", help="Default material density key.")
-    run_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
-    run_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
-    run_cmd.add_argument(
-        "--crop-ground",
-        action="store_true",
-        help="Crop bottom ground/tabletop scan plane fragments before cleaning.",
-    )
-    run_cmd.add_argument(
-        "--ingest",
-        action="store_true",
-        help="Automatically ingest passing output into the versioned warehouse.",
-    )
-    run_cmd.add_argument(
-        "--auto-publish",
-        action="store_true",
-        help="When --ingest is set, promote ingested version directly to PUBLISHED.",
-    )
-
-    wh_ingest_cmd = subparsers.add_parser(
-        "warehouse-ingest",
-        help="Engine 2: Ingest a passing Engine 1 package directory into PostgreSQL + CAS.",
-    )
-    wh_ingest_cmd.add_argument("--dir", "-d", type=Path, required=True, help="Package directory to ingest.")
-    wh_ingest_cmd.add_argument("--semver", type=str, default=None, help="Explicit SemVer override.")
-    wh_ingest_cmd.add_argument(
-        "--bump",
-        type=str,
-        default="minor",
-        choices=["patch", "minor", "major"],
-        help="SemVer bump level when asset already exists and --semver is omitted.",
-    )
-    wh_ingest_cmd.add_argument("--auto-publish", action="store_true", help="Promote directly to PUBLISHED.")
-    wh_ingest_cmd.add_argument("--notes", type=str, default="", help="Optional changelog notes.")
-
-    ver_cmd = subparsers.add_parser(
-        "version",
-        help="Engine 2: List versions, compute Version Diff, or transition lifecycle status.",
-    )
-    ver_sub = ver_cmd.add_subparsers(dest="version_action")
-
-    ver_list = ver_sub.add_parser("list", help="List all ingested versions for an asset.")
-    ver_list.add_argument("asset_id", type=str)
-
-    ver_diff = ver_sub.add_parser("diff", help="Compute Version Diff & CHANGELOG between two versions.")
-    ver_diff.add_argument("asset_id", type=str)
-    ver_diff.add_argument("from_ver", type=str)
-    ver_diff.add_argument("to_ver", type=str)
-
-    ver_status = ver_sub.add_parser("promote", help="Transition asset version lifecycle status.")
-    ver_status.add_argument("asset_id", type=str)
-    ver_status.add_argument("semver", type=str)
-    ver_status.add_argument(
-        "--status",
-        type=str,
-        required=True,
-        choices=["VERIFIED", "PUBLISHED", "DEPRECATED"],
-        help="Target lifecycle status.",
-    )
-
-    sample_cmd = subparsers.add_parser(
-        "export-sample",
-        help="Engine 2: Slice a client-specific Sample .tar.gz and record Delivery Ledger.",
-    )
-    sample_cmd.add_argument("--asset-id", type=str, required=True)
-    sample_cmd.add_argument("--semver", type=str, required=True)
-    sample_cmd.add_argument("--profile", type=str, required=True, help="Profile ID (e.g. isaac_usd).")
-    sample_cmd.add_argument("--client-name", type=str, default=None, help="Client name for Delivery Ledger.")
-    sample_cmd.add_argument("--purpose", type=str, default="POC售前测试", help="Delivery purpose.")
-    sample_cmd.add_argument("--output-dir", type=Path, default=None, help="Output directory for .tar.gz.")
-
-    serve_cmd = subparsers.add_parser(
-        "serve",
-        help="Engine 2: Launch the FastAPI 4-view Registry & Delivery Workbench.",
-    )
-    serve_cmd.add_argument("--host", type=str, default="127.0.0.1")
-    serve_cmd.add_argument("--port", type=int, default=8000)
-
-    batch_cmd = subparsers.add_parser(
-        "batch-run",
-        help="Run multi-worker batch pipeline with failure isolation, --resume, and yield report.",
-    )
-    batch_cmd.add_argument("--input-dir", "-i", type=Path, required=True, help="Directory of raw assets/assemblies.")
-    batch_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Batch output root directory.")
-    batch_cmd.add_argument("--workers", "-w", type=int, default=2, help="Number of parallel worker processes.")
-    batch_cmd.add_argument("--resume", action="store_true", help="Skip assets that already have a PASS quality_report.json.")
-    batch_cmd.add_argument("--category", type=str, default="tabletop", choices=["tabletop", "articulated_furniture", "scene", "other"])
-    batch_cmd.add_argument("--material", type=str, default="default")
-    batch_cmd.add_argument("--target-faces", type=int, default=5000)
-    batch_cmd.add_argument("--skip-render", action="store_true")
-    batch_cmd.add_argument("--crop-ground", action="store_true")
-
-    scene_cmd = subparsers.add_parser(
-        "assemble-scene",
-        help="Assemble a multi-object semantic scene (USD + MJCF) from scene.yaml.",
-    )
-    scene_cmd.add_argument("--scene", "-s", type=Path, required=True, help="Path to scene.yaml.")
-    scene_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Output scene package dir.")
-
-    val_cmd = subparsers.add_parser(
-        "validate",
-        help="Validate a delivery package against JSON Schemas and Gate C SHA-256 doc parity.",
-    )
-    val_cmd.add_argument("pkg_dir", type=Path, help="Delivery package directory to validate.")
-
+    _register_daemon_subcommands(subparsers)
+    _register_engine1_subcommands(subparsers)
+    _register_engine2_subcommands(subparsers)
     return parser
 
 
@@ -265,12 +85,195 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = build_parser()
     args = parser.parse_args(argv)
+    cli_line = "simdeliver " + " ".join(shlex.quote(a) for a in (argv if argv is not None else []))
 
+    if args.command in {"up", "down", "status", "logs", "service", "serve"}:
+        return _dispatch_daemon_command(args)
+
+    if not args.no_auto_web:
+        wb = ensure_workbench_running()
+        if args.command is None and wb is not None:
+            print(f"🌐 SimDeliver Web 工作台已在后台就绪: {wb.url} (PID={wb.pid})")
+
+    if args.command is None:
+        parser.print_help()
+        return 0
+
+    if args.command in {"export-schemas", "ingest", "standardize", "export-sim", "doctor", "run"}:
+        return _dispatch_engine1_command(args, cli_line)
+
+    return _dispatch_engine2_command(args, cli_line)
+
+
+def _register_daemon_subcommands(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """注册后台 Web 前端守护管理与 macOS 开机自启相关子命令。"""
+    up_cmd = subparsers.add_parser("up", help="启动（或确认）后台常驻 Web 全栈工作台。")
+    up_cmd.add_argument("--host", type=str, default=None, help="监听地址（默认 127.0.0.1）。")
+    up_cmd.add_argument("--port", type=int, default=None, help="监听端口（默认 8000）。")
+    up_cmd.add_argument("--open", action="store_true", help="就绪后自动在默认浏览器打开网址。")
+
+    down_cmd = subparsers.add_parser("down", help="优雅停止后台常驻 Web 工作台进程。")
+    down_cmd.add_argument("--host", type=str, default=None)
+    down_cmd.add_argument("--port", type=int, default=None)
+
+    stat_cmd = subparsers.add_parser("status", help="查看后台 Web 工作台运行状态与数据库连接信息。")
+    stat_cmd.add_argument("--host", type=str, default=None)
+    stat_cmd.add_argument("--port", type=int, default=None)
+
+    logs_cmd = subparsers.add_parser("logs", help="查看后台 Web 工作台最近运行日志。")
+    logs_cmd.add_argument("--lines", "-n", type=int, default=80, help="显示末尾行数。")
+
+    svc_cmd = subparsers.add_parser("service", help="管理 macOS launchd 系统登录自动启动服务。")
+    svc_cmd.add_argument("service_action", choices=["install", "uninstall", "plist"])
+    svc_cmd.add_argument("--host", type=str, default=None)
+    svc_cmd.add_argument("--port", type=int, default=None)
+
+    serve_cmd = subparsers.add_parser(
+        "serve",
+        help="前台阻塞运行 FastAPI 全栈管理工作台（供容器或调试使用，日常无需手动调用）。",
+    )
+    serve_cmd.add_argument("--host", type=str, default="127.0.0.1")
+    serve_cmd.add_argument("--port", type=int, default=8000)
+
+
+def _register_engine1_subcommands(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """注册引擎一（标准化生产、嗅探、Doctor 与全链路门禁）子命令。"""
+    export_cmd = subparsers.add_parser("export-schemas", help="导出核心契约的 Draft 2020-12 JSON Schema。")
+    export_cmd.add_argument("--output-dir", type=Path, default=None)
+
+    ingest_cmd = subparsers.add_parser("ingest", help="Step 1: 嗅探粗模尺度、贴图断链与清洗前拓扑基线。")
+    ingest_cmd.add_argument("--input", "-i", type=Path, required=True)
+    ingest_cmd.add_argument("--asset-id", type=str, default=None)
+    ingest_cmd.add_argument("--category", type=str, default="tabletop", choices=_CATEGORY_CHOICES)
+    ingest_cmd.add_argument("--output", "-o", type=Path, default=None)
+
+    std_cmd = subparsers.add_parser("standardize", help="Step 2: 无头 Blender Z-up 清洗与四视角渲染。")
+    std_cmd.add_argument("--input", "-i", type=Path, required=True)
+    std_cmd.add_argument("--output-dir", "-o", type=Path, required=True)
+    std_cmd.add_argument("--category", type=str, default="tabletop", choices=_CATEGORY_CHOICES)
+    std_cmd.add_argument("--target-faces", type=int, default=5000)
+    std_cmd.add_argument("--skip-render", action="store_true")
+    std_cmd.add_argument("--crop-ground", action="store_true")
+
+    sim_cmd = subparsers.add_parser("export-sim", help="Step 1-3: 清洗、CoACD 分解并导出 USD/URDF/MJCF。")
+    sim_cmd.add_argument("--input", "-i", type=Path, required=True)
+    sim_cmd.add_argument("--output-dir", "-o", type=Path, required=True)
+    sim_cmd.add_argument("--category", type=str, default="tabletop", choices=_CATEGORY_CHOICES)
+    sim_cmd.add_argument("--material", type=str, default="default")
+    sim_cmd.add_argument("--target-faces", type=int, default=5000)
+    sim_cmd.add_argument("--skip-render", action="store_true")
+    sim_cmd.add_argument("--crop-ground", action="store_true")
+
+    doc_cmd = subparsers.add_parser("doctor", help="Step 4a: 跨平台路径与物理惯量诊断修复。")
+    doc_cmd.add_argument("--dir", "-d", type=Path, required=True)
+    doc_cmd.add_argument("--no-fix", action="store_true")
+
+    run_cmd = subparsers.add_parser("run", help="执行引擎一 Step 1->5 全链路生产质检及可选入库。")
+    run_cmd.add_argument("--input", "-i", type=Path, required=True)
+    run_cmd.add_argument("--output-dir", "-o", type=Path, required=True)
+    run_cmd.add_argument("--asset-id", type=str, default=None)
+    run_cmd.add_argument("--version", type=str, default="1.0.0")
+    run_cmd.add_argument("--category", type=str, default="tabletop", choices=_CATEGORY_CHOICES)
+    run_cmd.add_argument("--material", type=str, default="default")
+    run_cmd.add_argument("--target-faces", type=int, default=5000)
+    run_cmd.add_argument("--skip-render", action="store_true")
+    run_cmd.add_argument("--crop-ground", action="store_true")
+    run_cmd.add_argument("--ingest", action="store_true")
+    run_cmd.add_argument("--auto-publish", action="store_true")
+
+
+def _register_engine2_subcommands(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """注册引擎二（版本仓管理、Sample 定制切片、批量良率与多物体场景组装）子命令。"""
+    wh_ingest_cmd = subparsers.add_parser("warehouse-ingest", help="将通过门禁的交付目录事务性入库。")
+    wh_ingest_cmd.add_argument("--dir", "-d", type=Path, required=True)
+    wh_ingest_cmd.add_argument("--semver", type=str, default=None)
+    wh_ingest_cmd.add_argument("--bump", type=str, default="minor", choices=["patch", "minor", "major"])
+    wh_ingest_cmd.add_argument("--auto-publish", action="store_true")
+    wh_ingest_cmd.add_argument("--notes", type=str, default="")
+
+    ver_cmd = subparsers.add_parser("version", help="列出资产版本、计算 Diff 或流转状态。")
+    ver_sub = ver_cmd.add_subparsers(dest="version_action")
+    ver_list = ver_sub.add_parser("list", help="列出指定资产的所有版本。")
+    ver_list.add_argument("asset_id", type=str)
+    ver_diff = ver_sub.add_parser("diff", help="计算两个版本间的指标与文件 Diff。")
+    ver_diff.add_argument("asset_id", type=str)
+    ver_diff.add_argument("from_ver", type=str)
+    ver_diff.add_argument("to_ver", type=str)
+    ver_status = ver_sub.add_parser("promote", help="流转版本生命周期状态。")
+    ver_status.add_argument("asset_id", type=str)
+    ver_status.add_argument("semver", type=str)
+    ver_status.add_argument("--status", type=str, required=True, choices=["VERIFIED", "PUBLISHED", "DEPRECATED"])
+
+    sample_cmd = subparsers.add_parser("export-sample", help="按客户 Profile 切出定制 .tar.gz 并写入台账。")
+    sample_cmd.add_argument("--asset-id", type=str, required=True)
+    sample_cmd.add_argument("--semver", type=str, required=True)
+    sample_cmd.add_argument("--profile", type=str, required=True)
+    sample_cmd.add_argument("--client-name", type=str, default=None)
+    sample_cmd.add_argument("--purpose", type=str, default="POC售前测试")
+    sample_cmd.add_argument("--output-dir", type=Path, default=None)
+
+    batch_cmd = subparsers.add_parser("batch-run", help="多进程并发批量生产并输出 FPY 良率报告。")
+    batch_cmd.add_argument("--input-dir", "-i", type=Path, required=True)
+    batch_cmd.add_argument("--output-dir", "-o", type=Path, required=True)
+    batch_cmd.add_argument("--workers", "-w", type=int, default=2)
+    batch_cmd.add_argument("--resume", action="store_true")
+    batch_cmd.add_argument("--category", type=str, default="tabletop", choices=_CATEGORY_CHOICES)
+    batch_cmd.add_argument("--material", type=str, default="default")
+    batch_cmd.add_argument("--target-faces", type=int, default=5000)
+    batch_cmd.add_argument("--skip-render", action="store_true")
+    batch_cmd.add_argument("--crop-ground", action="store_true")
+
+    scene_cmd = subparsers.add_parser("assemble-scene", help="从 scene.yaml 组装多物体 USD + MJCF 语义场景。")
+    scene_cmd.add_argument("--scene", "-s", type=Path, required=True)
+    scene_cmd.add_argument("--output-dir", "-o", type=Path, required=True)
+
+    val_cmd = subparsers.add_parser("validate", help="校验交付包的 JSON Schema 与 Gate C 文档一致性。")
+    val_cmd.add_argument("pkg_dir", type=Path)
+
+
+def _dispatch_daemon_command(args: argparse.Namespace) -> int:
+    """处理后台 Web 守护进程生命周期与服务安装命令。"""
+    if args.command == "up":
+        st = start_workbench_daemon(host=args.host, port=args.port)
+        print(f"✅ SimDeliver Web 工作台已运行: {st.url} (PID={st.pid}, DB={st.health.get('dialect') if st.health else 'ok'})")
+        if args.open:
+            webbrowser.open(st.url)
+        return 0
+    if args.command == "down":
+        st = stop_workbench_daemon(host=args.host, port=args.port)
+        print(f"⏹ Web 工作台已停止 ({st.url})")
+        return 0
+    if args.command == "status":
+        st = get_workbench_status(host=args.host, port=args.port)
+        print(st.model_dump_json(indent=2))
+        return 0 if st.running else 1
+    if args.command == "logs":
+        print(read_workbench_logs(tail_lines=args.lines))
+        return 0
+    if args.command == "service":
+        if args.service_action == "plist":
+            print(render_macos_launchd_plist(host=args.host, port=args.port))
+            return 0
+        if args.service_action == "install":
+            plist_path = install_macos_launch_agent(host=args.host, port=args.port)
+            print(f"✅ 已安装并启用 macOS 登录自动启动服务: {plist_path}")
+            return 0
+        removed = uninstall_macos_launch_agent()
+        print("✅ 已卸载 macOS 自动启动服务" if removed else "未检测到已安装的 LaunchAgent")
+        return 0
+
+    import uvicorn
+    from simdeliver.registry_app import create_app
+
+    uvicorn.run(create_app(), host=args.host, port=args.port)
+    return 0
+
+
+def _dispatch_engine1_command(args: argparse.Namespace, cli_line: str) -> int:
+    """分发引擎一相关子命令，并在 `run` 完成后同步写入统一任务历史。"""
     if args.command == "export-schemas":
-        settings = get_settings()
-        target_dir = args.output_dir or settings.schemas_dir
-        written = export_all_schemas(target_dir)
-        for path in written:
+        target_dir = args.output_dir or get_settings().schemas_dir
+        for path in export_all_schemas(target_dir):
             print(f"Exported: {path}")
         return 0
 
@@ -287,14 +290,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "standardize":
         baseline = ingest_asset(args.input, category=args.category)
-        result = standardize_from_ingest(
+        res = standardize_from_ingest(
             baseline=baseline,
             output_dir=args.output_dir,
             target_faces=args.target_faces,
             skip_render=args.skip_render,
             crop_ground=args.crop_ground,
         )
-        print(result.model_dump_json(indent=2))
+        print(res.model_dump_json(indent=2))
         return 0
 
     if args.command == "export-sim":
@@ -321,39 +324,50 @@ def main(argv: list[str] | None = None) -> int:
         print(doc_res.model_dump_json(indent=2))
         return 0 if doc_res.is_healthy else 1
 
-    if args.command == "run":
-        run_res = run_production_pipeline(
-            input_path=args.input,
-            output_dir=args.output_dir,
-            asset_id=args.asset_id,
-            version=args.version,
-            category=args.category,
-            material=args.material,
-            target_faces=args.target_faces,
-            skip_render=args.skip_render,
-            crop_ground=args.crop_ground,
-        )
-        print(run_res.quality_report.model_dump_json(indent=2))
-        if args.ingest and run_res.overall_status == "PASS":
-            svc = WarehouseService()
-            init_db(svc.engine)
-            ver = svc.ingest_package(
-                args.output_dir,
-                semver=args.version,
-                auto_publish=args.auto_publish,
-            )
-            logger.info("Ingested %s v%s (%s)", ver.asset_id, ver.semver, ver.lifecycle_status)
-        return 0 if run_res.overall_status == "PASS" else 1
+    t0 = time.monotonic()
+    run_res = run_production_pipeline(
+        input_path=args.input,
+        output_dir=args.output_dir,
+        asset_id=args.asset_id,
+        version=args.version,
+        category=args.category,
+        material=args.material,
+        target_faces=args.target_faces,
+        skip_render=args.skip_render,
+        crop_ground=args.crop_ground,
+    )
+    print(run_res.quality_report.model_dump_json(indent=2))
+    if args.ingest and run_res.overall_status == "PASS":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        ver = svc.ingest_package(args.output_dir, semver=args.version, auto_publish=args.auto_publish)
+        logger.info("Ingested %s v%s (%s)", ver.asset_id, ver.semver, ver.lifecycle_status)
 
+    passed = run_res.overall_status == "PASS"
+    record_cli_job_event(
+        job_type="pipeline_run",
+        title=f"CLI 全链路生产: {run_res.asset_id} v{run_res.version}",
+        cli_equiv=cli_line,
+        succeeded=passed,
+        elapsed_s=time.monotonic() - t0,
+        result={"asset_id": run_res.asset_id, "version": run_res.version, "quality_grade": run_res.quality_grade},
+    )
+    return 0 if passed else 1
+
+
+def _dispatch_engine2_command(args: argparse.Namespace, cli_line: str) -> int:
+    """分发引擎二版本仓、定制切片、批量与场景组装命令。"""
     if args.command == "warehouse-ingest":
         svc = WarehouseService()
         init_db(svc.engine)
         ver = svc.ingest_package(
-            args.dir,
-            semver=args.semver,
-            bump=args.bump,
-            auto_publish=args.auto_publish,
-            notes=args.notes,
+            args.dir, semver=args.semver, bump=args.bump, auto_publish=args.auto_publish, notes=args.notes
+        )
+        record_cli_job_event(
+            job_type="warehouse_ingest",
+            title=f"CLI 入库: {ver.asset_id} v{ver.semver}",
+            cli_equiv=cli_line,
+            succeeded=True,
         )
         print(ver.model_dump_json(indent=2))
         return 0
@@ -362,19 +376,18 @@ def main(argv: list[str] | None = None) -> int:
         svc = WarehouseService()
         init_db(svc.engine)
         if args.version_action == "list":
-            import json
-
             versions = svc.list_versions(args.asset_id)
             print(json.dumps([v.model_dump(mode="json") for v in versions], indent=2, ensure_ascii=False))
             return 0
         if args.version_action == "diff":
-            diff, changelog = svc.diff_versions(args.asset_id, args.from_ver, args.to_ver)
+            _, changelog = svc.diff_versions(args.asset_id, args.from_ver, args.to_ver)
             print(changelog)
             return 0
         if args.version_action == "promote":
             updated = svc.transition_status(args.asset_id, args.semver, args.status)
             print(updated.model_dump_json(indent=2))
             return 0
+        return 1
 
     if args.command == "export-sample":
         svc = WarehouseService()
@@ -388,18 +401,17 @@ def main(argv: list[str] | None = None) -> int:
             purpose=args.purpose,
             output_dir=args.output_dir,
         )
+        record_cli_job_event(
+            job_type="export_sample",
+            title=f"CLI 切片导出: {args.asset_id} v{args.semver} ({args.profile})",
+            cli_equiv=cli_line,
+            succeeded=True,
+        )
         print(res.model_dump_json(indent=2))
         return 0
 
-    if args.command == "serve":
-        import uvicorn
-        from simdeliver.registry_app import create_app
-
-        app = create_app()
-        uvicorn.run(app, host=args.host, port=args.port)
-        return 0
-
     if args.command == "batch-run":
+        t0 = time.monotonic()
         report = run_batch_pipeline(
             input_dir=args.input_dir,
             output_dir=args.output_dir,
@@ -411,24 +423,36 @@ def main(argv: list[str] | None = None) -> int:
             skip_render=args.skip_render,
             crop_ground=args.crop_ground,
         )
+        ok = report.error_count == 0 and report.failed_count == 0
+        record_cli_job_event(
+            job_type="batch_run",
+            title=f"CLI 批量产线: {args.input_dir.name} (FPY {report.first_pass_yield_pct}%)",
+            cli_equiv=cli_line,
+            succeeded=ok,
+            elapsed_s=time.monotonic() - t0,
+        )
         print(report.model_dump_json(indent=2))
-        return 0 if report.error_count == 0 and report.failed_count == 0 else 1
+        return 0 if ok else 1
 
     if args.command == "assemble-scene":
         scene_manifest = assemble_scene_from_yaml(args.scene, args.output_dir)
+        record_cli_job_event(
+            job_type="assemble_scene",
+            title=f"CLI 组装场景: {scene_manifest.scene_id}",
+            cli_equiv=cli_line,
+            succeeded=True,
+        )
         print(scene_manifest.model_dump_json(indent=2))
         return 0
 
     if args.command == "validate":
         return _run_validate_command(args.pkg_dir)
 
-    parser.print_help()
     return 0
 
 
 def _run_validate_command(pkg_dir: Path) -> int:
-    """独立校验交付目录的 JSON Schema 合规性（manifest/quality_report）与 Gate C SHA256 一致性。"""
-    import json
+    """独立校验交付目录的 JSON Schema 合规性与 Gate C SHA256 一致性。"""
     import jsonschema
     from simdeliver.qa_gate import verify_gate_c_doc_parity
 

@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from simdeliver.blender_ops import BlenderStandardizeResult, standardize_from_ingest
@@ -80,6 +81,7 @@ def run_production_pipeline(
     skip_render: bool = False,
     crop_ground: bool = False,
     parent_semver: SemVerStr | None = None,
+    progress_callback: Callable[[str, int], None] | None = None,
 ) -> PipelineRunResult:
     """运行引擎一全链路：粗模接入 → Blender 标准化 → CoACD/仿真导出 → Doctor → 三重门禁 → 报告。
 
@@ -101,10 +103,16 @@ def run_production_pipeline(
     resolved_out = output_dir.resolve()
     resolved_out.mkdir(parents=True, exist_ok=True)
 
+    def _notify(stage_desc: str, pct: int) -> None:
+        if progress_callback is not None:
+            progress_callback(stage_desc, pct)
+
     # Step 1: 上游粗模接入与基线画像
+    _notify("Step 1/5: 粗模尺度嗅探与拓扑基线画像", 12)
     baseline = ingest_asset(input_path, asset_id=asset_id, category=category)
 
     # Step 2: 无头 Blender 标准化与 4 视角渲染
+    _notify("Step 2/5: 无头 Blender Z-up 清洗与四视角渲染", 32)
     blender_res = standardize_from_ingest(
         baseline=baseline,
         output_dir=resolved_out,
@@ -114,6 +122,7 @@ def run_production_pipeline(
     )
 
     # Step 3: CoACD 凸分解、惯量计算与 OpenUSD / URDF / MJCF 导出
+    _notify("Step 3/5: CoACD 凹面凸分解与 USD/URDF/MJCF 物理导出", 58)
     coacd_cfg = qa_config.get("coacd", {})
     sim_res = run_sim_export(
         asset_id=baseline.asset_id,
@@ -127,6 +136,7 @@ def run_production_pipeline(
     )
 
     # Step 4a: Compatibility Doctor 跨平台诊断与自动修复
+    _notify("Step 4/5: Doctor 跨平台路径修复与 MuJoCo 500 步物理冒烟门禁", 78)
     doctor_res = diagnose_and_fix(resolved_out, auto_fix=True)
 
     # Step 5a: 生成 Manifest、随包 Schema 与 DELIVERY_README.md
@@ -169,6 +179,7 @@ def run_production_pipeline(
     all_issues.extend(gate_c_issues)
 
     # Step 5b: 汇总五维质量报告（JSON / MD / HTML）
+    _notify("Step 5/5: 生成五维数据质量体检报告与 JSON Schema 契约", 92)
     q_report, q_json, q_md, q_html = build_and_write_quality_report(
         asset_id=baseline.asset_id,
         version=version,

@@ -30,11 +30,12 @@ flowchart TD
     subgraph EngineB["引擎二：数据版本控制、Sample 库与入库管理系统"]
         W1["warehouse/: PostgreSQL 16 (JSONB + GIN) & MinIO(S3)/CAS 对象存储\nSemVer 并发事务入库 / 血缘指纹 / Version Diff / 生命周期状态机"]
         W2["packager/: 确定性 .tar.gz 打包与客户 Profile 切片器\n按 isaac_usd / mujoco_xml / sapien_urdf 裁剪并绑定 DELIVERY_README.md"]
-        W3["registry_app/: FastAPI 四大视图 Web 管理工作台\n资产入库总仓 / 版本 Diff / 质量报告与 Schema (含 Rerun 回放) / Sample 切片与交付台账"]
+        W3["registry_app/ + daemon.py: 自动常驻全栈三维工作台 (Web & CLI 双栖互通)\n总览驾驶舱 / 在线上传生产 / 批量与场景组装 / 3D检视与五维报告 / 版本Diff / Sample切片台账"]
         W1 --> W2 --> W3
     end
 
     S5 -->|"PASS 事务准入注册"| W1
+    W3 -.->|"在线触发引擎一全链路任务"| S1
 ```
 
 ---
@@ -48,24 +49,31 @@ flowchart TD
 
 ## 快速开始
 
-### 1. 启动环境与数据库
+### 1. 打开浏览器即用（后台自动常驻前端 + CLI 双向实时互通）
+
+本工程内置后台守护进程管理器（`simdeliver.daemon`）与工作区自启动任务（`.vscode/tasks.json`）：
+- **直接访问网址**：打开浏览器输入 **`http://127.0.0.1:8000`** 即可进入 **SimDeliver Studio 全栈三维工作台**（无需手动前台阻塞执行 `serve`）。
+- **前端与 CLI 完全对等互通**：Web 界面可执行粗模拖拽上传、全链路生产（`run`）、基线嗅探（`ingest`）、跨平台修复（`doctor`）、批量良率（`batch-run`）、多物体场景组装（`assemble-scene`）、三维 GLB 交互检视、版本演进 Diff 与 Sample 切片；在终端执行任意 `simdeliver` CLI 命令也会自动保活后台前端并实时同步同一数据库（PostgreSQL 16 优先，离线自动平滑回退本地持久化 SQLite）。
 
 ```bash
 cd /Users/liruoyu/code/sim2real
 source .venv/bin/activate
 
-# 方式 A：启动 PostgreSQL 16 容器并执行 Alembic 迁移（推荐）
-colima start && docker compose up -d postgres
-alembic upgrade head
+# （可选）查看后台 Web 服务状态 / 手动启停 / 安装 macOS 登录开机自启
+simdeliver status
+simdeliver up --open
+# simdeliver service install   # 写入 macOS LaunchAgent，开机登录自动常驻
 
-# 方式 B：零容器极速测试（使用本地 SQLite）
-# export DATABASE_URL="sqlite:///./simdeliver_local.db"
+# （推荐生产模式）一键启动完整容器栈（PostgreSQL 16 + MinIO + Registry Web 前端）
+colima start && docker compose up -d
+alembic upgrade head
 ```
 
-### 2. 运行全链路生产质检并入库
+### 2. CLI 与 Web 对等操作示例（双向实时同步）
 
 ```bash
-# 使用合成测试粗模或 iPhone 扫描模型 (sample_data/iphone_scans/*.glb)
+# 方式一：直接在浏览器打开 http://127.0.0.1:8000 拖拽模型并点击「启动全链路生产与质检」
+# 方式二：在终端使用 CLI 运行全链路生产并入库（完成后刷新或等待前端自动同步即可直接 3D 检视）
 simdeliver run \
   --input sample_data/synthetic_upstream/mug_raw.glb \
   --output-dir deliveries/mug_v1 \
@@ -74,15 +82,8 @@ simdeliver run \
   --material ceramic \
   --ingest \
   --auto-publish
-```
 
-### 3. 启动 Web 管理后台与定制 Sample 切片
-
-```bash
-# 启动 FastAPI 四大视图管理后台（默认 http://127.0.0.1:8000）
-simdeliver serve --host 127.0.0.1 --port 8000
-
-# 或通过 CLI 切出客户定制 Sample .tar.gz 并写入交付台账
+# 通过 CLI 切出客户定制 Sample .tar.gz 并写入交付台账（同步展示在 Web「Sample 切片与台账」视图）
 simdeliver export-sample \
   --asset-id mug_raw \
   --semver 1.0.0 \

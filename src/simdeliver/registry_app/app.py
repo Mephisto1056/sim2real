@@ -2,11 +2,12 @@
 模块名称：src/simdeliver/registry_app/app.py
 
 功能概述：
-    - 提供引擎二 FastAPI REST API 与四大核心管理视图（资产入库总仓 / 版本演进与 Diff / 质量报告与 Schema / Sample 切片与客户交付台账）
-    - 支持基于 PostgreSQL `JSONB` 的多维检索、CAS 预览图直接读取、在线版本状态流转及 10 秒级客户定制 Sample `.tar.gz` 切片下载
+    - 提供 SimDeliver 全栈 Web 管理工作台与 REST API 总入口，整合引擎一（在线标准化生产、诊断、批量与场景组装）
+      与引擎二（资产入库总仓、版本演进与 Diff、五维质量报告与三维检视、客户定制 Sample 切片与交付台账）
+    - 支持静态前端资源服务、PostgreSQL `JSONB` 多维检索、CAS 预览图与单文件直读，并与终端 CLI 共享同一仓库状态
 
 对外接口清单 (Public Interfaces)：
-    - Func `create_app(warehouse: WarehouseService | None = None) -> FastAPI`: 构建并返回配置好路由的 FastAPI 应用
+    - Func `create_app(warehouse: WarehouseService | None = None, job_manager: JobManager | None = None) -> FastAPI`: 构建 FastAPI 应用
 
 独立运行方式 (Standalone Execution)：
     uvicorn simdeliver.registry_app.app:create_app --factory --host 127.0.0.1 --port 8000
@@ -14,20 +15,28 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
 from simdeliver import __version__
 from simdeliver.config import get_settings
 from simdeliver.models.common import LifecycleStatus, StrictModel
 from simdeliver.models.manifest import Manifest
+from simdeliver.models.quality_report import QualityReport
 from simdeliver.models.schema_export import export_all_schemas
 from simdeliver.packager import export_custom_sample, list_client_profiles
+from simdeliver.registry_app.jobs import JobManager
+from simdeliver.registry_app.ops_routes import build_ops_router
+from simdeliver.reporting import render_delivery_readme
+from simdeliver.reporting.engine import render_quality_report_docs
 from simdeliver.warehouse.db import init_db
 from simdeliver.warehouse.service import WarehouseService
 
@@ -35,7 +44,9 @@ __all__ = ["create_app"]
 
 logger = logging.getLogger(__name__)
 
-_UI_TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "index.html"
+_APP_DIR = Path(__file__).resolve().parent
+_UI_TEMPLATE_PATH = _APP_DIR / "templates" / "index.html"
+_STATIC_DIR = _APP_DIR / "static"
 
 
 class StatusTransitionRequest(StrictModel):
@@ -56,17 +67,33 @@ class SampleExportRequest(StrictModel):
     notes: str = ""
 
 
-def create_app(warehouse: WarehouseService | None = None) -> FastAPI:
-    """构建 SimDeliver 引擎二 FastAPI 应用并挂载四大视图 API 与单页工作台。"""
+def create_app(
+    warehouse: WarehouseService | None = None,
+    job_manager: JobManager | None = None,
+) -> FastAPI:
+    """构建 SimDeliver 全栈 FastAPI 应用并挂载双引擎 API、静态资源与单页工作台。"""
     svc = warehouse or WarehouseService()
     init_db(svc.engine)
+    jobs = job_manager or JobManager()
 
     app = FastAPI(
-        title="SimDeliver Registry & Delivery Workbench",
+        title="SimDeliver Studio — Embodied 3D Pipeline & Warehouse Workbench",
         version=__version__,
-        description="Embodied 3D Data Warehouse, Version Diff, Quality Hub & Sample Slicer",
+        description="Unified Web & CLI Platform for 3D Standardization, QA Gates, Versioned Warehouse & Sample Slicing",
     )
     app.state.warehouse = svc
+    app.state.job_manager = jobs
+
+    if _STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
+
+    app.include_router(build_ops_router(svc, jobs))
+    _register_warehouse_routes(app, svc)
+    return app
+
+
+def _register_warehouse_routes(app: FastAPI, svc: WarehouseService) -> None:
+    """注册引擎二核心仓库、预览图、辅助文档渲染与 Sample 交付台账路由。"""
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
@@ -144,61 +171,19 @@ def create_app(warehouse: WarehouseService | None = None) -> FastAPI:
 
     @app.get("/api/assets/{asset_id}/versions/{semver}/previews/{view}.png")
     def get_preview_image(asset_id: str, semver: str, view: str) -> Response:
-        try:
-            detail = svc.get_version_detail(asset_id, semver)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-        manifest = Manifest.model_validate(detail["manifest"])
-        rel_path = manifest.exports.previews.get(view)
-        if not rel_path:
-            raise HTTPException(status_code=404, detail=f"Preview view not found: {view}")
-        entry = next((f for f in manifest.files if f.path == rel_path), None)
-        if entry is None:
-            raise HTTPException(status_code=404, detail=f"Preview file entry missing: {rel_path}")
-        try:
-            img_bytes = svc.store.get_blob(entry.sha256)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(content=img_bytes, media_type="image/png")
+        return _serve_version_preview(svc, asset_id, semver, view)
 
     @app.get("/api/assets/{asset_id}/versions/{semver}/file/{rel_path:path}")
     def get_version_file(asset_id: str, semver: str, rel_path: str) -> Response:
-        try:
-            detail = svc.get_version_detail(asset_id, semver)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _serve_version_blob(svc, asset_id, semver, rel_path)
 
-        manifest = Manifest.model_validate(detail["manifest"])
-        entry = next((f for f in manifest.files if f.path == rel_path), None)
-        if entry is None:
-            raise HTTPException(status_code=404, detail=f"File entry missing: {rel_path}")
-        try:
-            raw_bytes = svc.store.get_blob(entry.sha256)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-        media_type = "model/gltf-binary" if rel_path.endswith(".glb") else "application/octet-stream"
-        return Response(content=raw_bytes, media_type=media_type)
+    @app.get("/api/assets/{asset_id}/versions/{semver}/aux/{doc_name}")
+    def get_version_aux_doc(asset_id: str, semver: str, doc_name: str) -> Response:
+        return _serve_version_aux_doc(svc, asset_id, semver, doc_name)
 
     @app.get("/api/schemas/{schema_name}")
     def download_schema(schema_name: str) -> JSONResponse:
-        allowed = {
-            "manifest.schema.json",
-            "quality_report.schema.json",
-            "asset_version.schema.json",
-            "client_profile.schema.json",
-            "scene_manifest.schema.json",
-        }
-        if schema_name not in allowed:
-            raise HTTPException(status_code=404, detail=f"Unknown schema: {schema_name}")
-        schemas_dir = get_settings().schemas_dir
-        target = schemas_dir / schema_name
-        if not target.is_file():
-            export_all_schemas(schemas_dir)
-        import json
-
-        return JSONResponse(content=json.loads(target.read_text(encoding="utf-8")))
+        return _serve_json_schema(schema_name)
 
     @app.get("/api/profiles")
     def get_profiles() -> list[dict[str, Any]]:
@@ -250,4 +235,102 @@ def create_app(warehouse: WarehouseService | None = None) -> FastAPI:
     ) -> list[dict[str, Any]]:
         return svc.list_deliveries(client_name=client_name or None, delivery_id=delivery_id or None)
 
-    return app
+
+def _serve_version_preview(svc: WarehouseService, asset_id: str, semver: str, view: str) -> Response:
+    try:
+        detail = svc.get_version_detail(asset_id, semver)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    manifest = Manifest.model_validate(detail["manifest"])
+    rel_path = manifest.exports.previews.get(view)
+    if not rel_path:
+        raise HTTPException(status_code=404, detail=f"Preview view not found: {view}")
+    entry = next((f for f in manifest.files if f.path == rel_path), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"Preview file entry missing: {rel_path}")
+    try:
+        img_bytes = svc.store.get_blob(entry.sha256)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=img_bytes, media_type="image/png")
+
+
+def _serve_version_blob(svc: WarehouseService, asset_id: str, semver: str, rel_path: str) -> Response:
+    try:
+        detail = svc.get_version_detail(asset_id, semver)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    manifest = Manifest.model_validate(detail["manifest"])
+    entry = next((f for f in manifest.files if f.path == rel_path), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"File entry missing: {rel_path}")
+    try:
+        raw_bytes = svc.store.get_blob(entry.sha256)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    media_map = {
+        ".glb": "model/gltf-binary",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".usda": "text/plain; charset=utf-8",
+        ".urdf": "application/xml; charset=utf-8",
+        ".xml": "application/xml; charset=utf-8",
+        ".obj": "text/plain; charset=utf-8",
+    }
+    ext = Path(rel_path).suffix.lower()
+    return Response(content=raw_bytes, media_type=media_map.get(ext, "application/octet-stream"))
+
+
+def _serve_version_aux_doc(
+    svc: WarehouseService,
+    asset_id: str,
+    semver: str,
+    doc_name: str,
+) -> Response:
+    """动态生成并返回已入库版本的配套文档（`DELIVERY_README.md` / `QUALITY_REPORT.html` / `QUALITY_REPORT.md` / `CHANGELOG.md`）。"""
+    allowed = {"DELIVERY_README.md", "QUALITY_REPORT.html", "QUALITY_REPORT.md", "CHANGELOG.md"}
+    if doc_name not in allowed:
+        raise HTTPException(status_code=404, detail=f"Unsupported aux doc: {doc_name}")
+    try:
+        detail = svc.get_version_detail(asset_id, semver)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if doc_name == "CHANGELOG.md":
+        return PlainTextResponse(detail.get("changelog_md", ""))
+
+    manifest = Manifest.model_validate(detail["manifest"])
+    qr = QualityReport.model_validate(detail["quality_report"])
+    with tempfile.TemporaryDirectory(prefix="simdeliver_doc_") as tmp:
+        tmp_dir = Path(tmp)
+        if doc_name == "DELIVERY_README.md":
+            path = render_delivery_readme(manifest, tmp_dir)
+            return PlainTextResponse(path.read_text(encoding="utf-8"))
+        preview_urls = {
+            k: f"/api/assets/{asset_id}/versions/{semver}/previews/{k}.png"
+            for k in manifest.exports.previews
+        }
+        md_path, html_path = render_quality_report_docs(qr, tmp_dir, previews=preview_urls)
+        if doc_name == "QUALITY_REPORT.md":
+            return PlainTextResponse(md_path.read_text(encoding="utf-8"))
+        return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+
+def _serve_json_schema(schema_name: str) -> JSONResponse:
+    allowed = {
+        "manifest.schema.json",
+        "quality_report.schema.json",
+        "asset_version.schema.json",
+        "client_profile.schema.json",
+        "scene_manifest.schema.json",
+    }
+    if schema_name not in allowed:
+        raise HTTPException(status_code=404, detail=f"Unknown schema: {schema_name}")
+    schemas_dir = get_settings().schemas_dir
+    target = schemas_dir / schema_name
+    if not target.is_file():
+        export_all_schemas(schemas_dir)
+    return JSONResponse(content=json.loads(target.read_text(encoding="utf-8")))

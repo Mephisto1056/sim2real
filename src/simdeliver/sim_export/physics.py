@@ -21,6 +21,7 @@ from pathlib import Path
 
 import coacd
 import numpy as np
+from scipy.spatial import cKDTree
 import trimesh
 import yaml
 
@@ -149,12 +150,23 @@ def decompose_convex_hulls(
     if not hull_infos:
         raise SimExportError("CoACD 产出的凸包均退化，无法用于碰撞仿真")
 
-    visual_volume = abs(float(mesh.volume)) if mesh.is_watertight else collision_volume
-    volume_diff_pct = (
-        abs(collision_volume - visual_volume) / max(visual_volume, 1e-12) * 100.0
-        if visual_volume > 1e-12
-        else 0.0
-    )
+    is_watertight = bool(mesh.is_watertight)
+    surface_distance_m: float | None = None
+    if is_watertight:
+        visual_volume = abs(float(mesh.volume))
+        volume_diff_pct = (
+            abs(collision_volume - visual_volume) / max(visual_volume, 1e-12) * 100.0
+            if visual_volume > 1e-12
+            else 0.0
+        )
+        fidelity_metric = "volume_diff"
+    else:
+        # 非水密真实扫描网格无法直接求封闭体积，改用视觉网格与碰撞凸包组之间的双向表面距离评估包络偏差
+        visual_volume = collision_volume
+        surface_distance_m, volume_diff_pct = _compute_non_watertight_surface_deviation_pct(
+            mesh, hull_meshes
+        )
+        fidelity_metric = "surface_distance"
 
     result = CollisionDecompositionResult(
         hull_count=len(hull_infos),
@@ -163,6 +175,9 @@ def decompose_convex_hulls(
         visual_volume_m3=round(visual_volume, 9),
         collision_volume_m3=round(collision_volume, 9),
         volume_diff_pct=round(volume_diff_pct, 4),
+        is_watertight_visual=is_watertight,
+        fidelity_metric=fidelity_metric,
+        surface_distance_m=round(surface_distance_m, 6) if surface_distance_m is not None else None,
         hulls=hull_infos,
     )
     return result, hull_meshes
@@ -251,3 +266,22 @@ def _ensure_positive_definite_inertia(inertia: np.ndarray) -> tuple[np.ndarray, 
     fixed = eigvecs @ np.diag(clamped) @ eigvecs.T
     fixed = 0.5 * (fixed + fixed.T)
     return fixed, True
+
+
+def _compute_non_watertight_surface_deviation_pct(
+    visual_mesh: trimesh.Trimesh,
+    hull_meshes: list[trimesh.Trimesh],
+    sample_count: int = 2000,
+) -> tuple[float, float]:
+    """计算非水密视觉网格与碰撞凸包组之间的双向平均表面距离（m）及相对包围盒对角线百分比。"""
+    combined_hulls = trimesh.util.concatenate(hull_meshes)
+    v_pts, _ = trimesh.sample.sample_surface(visual_mesh, sample_count)
+    c_pts, _ = trimesh.sample.sample_surface(combined_hulls, sample_count)
+
+    dist_v2c, _ = cKDTree(c_pts).query(v_pts)
+    dist_c2v, _ = cKDTree(v_pts).query(c_pts)
+    mean_dist_m = float(0.5 * (np.mean(dist_v2c) + np.mean(dist_c2v)))
+    diag_m = max(float(np.linalg.norm(visual_mesh.extents)), 1e-6)
+    # 以双向平均表面距离相对包围盒对角线百分比度量包络偏差（避免非水密网格恒为 0%）
+    deviation_pct = max(0.01, (mean_dist_m / diag_m) * 100.0)
+    return mean_dist_m, deviation_pct

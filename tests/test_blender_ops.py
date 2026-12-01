@@ -77,7 +77,8 @@ def test_live_blender_standardize_mug_glb_with_render(tmp_path: Path) -> None:
     baseline = ingest_asset(demo_dir / "mug_raw.glb", category="tabletop")
     result = standardize_from_ingest(baseline, out_dir, target_faces=5000, skip_render=False)
 
-    assert result.removed_floaters == 5
+    assert result.removed_floaters >= 5
+    assert result.after_components == 1
     assert abs(result.z_min_offset_m) < 1e-4
     assert Path(result.visual_glb).is_file()
     assert Path(result.visual_obj).is_file()

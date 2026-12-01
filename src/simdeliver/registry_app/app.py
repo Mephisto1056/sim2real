@@ -162,6 +162,25 @@ def create_app(warehouse: WarehouseService | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return Response(content=img_bytes, media_type="image/png")
 
+    @app.get("/api/assets/{asset_id}/versions/{semver}/file/{rel_path:path}")
+    def get_version_file(asset_id: str, semver: str, rel_path: str) -> Response:
+        try:
+            detail = svc.get_version_detail(asset_id, semver)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        manifest = Manifest.model_validate(detail["manifest"])
+        entry = next((f for f in manifest.files if f.path == rel_path), None)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=f"File entry missing: {rel_path}")
+        try:
+            raw_bytes = svc.store.get_blob(entry.sha256)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        media_type = "model/gltf-binary" if rel_path.endswith(".glb") else "application/octet-stream"
+        return Response(content=raw_bytes, media_type=media_type)
+
     @app.get("/api/schemas/{schema_name}")
     def download_schema(schema_name: str) -> JSONResponse:
         allowed = {
@@ -169,6 +188,7 @@ def create_app(warehouse: WarehouseService | None = None) -> FastAPI:
             "quality_report.schema.json",
             "asset_version.schema.json",
             "client_profile.schema.json",
+            "scene_manifest.schema.json",
         }
         if schema_name not in allowed:
             raise HTTPException(status_code=404, detail=f"Unknown schema: {schema_name}")

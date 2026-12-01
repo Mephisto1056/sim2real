@@ -320,6 +320,7 @@ def test_export_all_schemas(tmp_path: Path) -> None:
         "quality_report.schema.json",
         "asset_version.schema.json",
         "client_profile.schema.json",
+        "scene_manifest.schema.json",
     }
     for path in written:
         data = json.loads(path.read_text(encoding="utf-8"))

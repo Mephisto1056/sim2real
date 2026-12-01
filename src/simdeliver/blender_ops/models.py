@@ -46,6 +46,7 @@ class BlenderStandardizeRequest(StrictModel):
     preview_size: int = Field(default=512, ge=64, le=2048)
     skip_render: bool = False
     center_xy: bool = True
+    crop_ground: bool = False
     timeout_s: int = Field(default=180, ge=10)
 
 
@@ -56,6 +57,7 @@ class BlenderStandardizeResult(StrictModel):
     output_dir: str
     after_vertices: int = Field(ge=0)
     after_faces: int = Field(ge=0)
+    after_components: int | None = Field(default=None, ge=1)
     removed_floaters: int = Field(ge=0)
     z_min_offset_m: float
     extents_m: list[float] = Field(min_length=3, max_length=3)

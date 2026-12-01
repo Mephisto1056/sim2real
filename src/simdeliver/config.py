@@ -17,7 +17,7 @@ class Settings:
     database_url: str = field(
         default_factory=lambda: os.environ.get(
             "DATABASE_URL",
-            "postgresql+psycopg://simdeliver:simdeliver@localhost:5432/simdeliver",
+            "postgresql+psycopg://simdeliver:simdeliver@localhost:5433/simdeliver",
         )
     )
     storage_uri: str = field(

@@ -208,3 +208,120 @@ def test_live_full_engine_a_pipeline_mug_end_to_end(tmp_path: Path) -> None:
     jsonschema.validate(instance=qr_data, schema=qr_schema)
     assert qr_data["dimensions"]["doc_parity"]["hash_mismatches"] == 0
     assert qr_data["dimensions"]["physics_smoke"]["status"] == "PASS"
+
+
+def test_gate_b_rejects_frozen_joint(tmp_path: Path) -> None:
+    """坏包回归：关节卡死（无法产生有效行程）必须在 Gate B 被判 FAIL 并输出 PHYSICS_JOINT_FROZEN。"""
+    mjcf = tmp_path / "frozen.xml"
+    mjcf.write_text(
+        """<mujoco model="frozen">
+  <worldbody>
+    <geom name="ground" type="plane" size="2 2 0.1" />
+    <body name="base" pos="0 0 0.2">
+      <geom type="box" size="0.1 0.1 0.1" mass="1.0" />
+      <body name="door" pos="0.1 0 0">
+        <joint name="hinge_j" type="hinge" axis="0 0 1" range="0 1.57" damping="50000" />
+        <geom type="box" size="0.05 0.05 0.05" mass="0.5" />
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="act_hinge" joint="hinge_j" kp="1.0" ctrlrange="0 1.57" />
+  </actuator>
+</mujoco>
+""",
+        encoding="utf-8",
+    )
+    dummy_sim = SimExportResult(
+        asset_id="frozen",
+        output_dir=str(tmp_path),
+        is_articulated=True,
+        total_mass_kg=1.5,
+        total_convex_hulls=1,
+        total_collision_vertices=8,
+        volume_diff_pct=0.0,
+        usd_path=str(tmp_path / "a.usda"),
+        urdf_path=str(tmp_path / "a.urdf"),
+        mjcf_path=str(mjcf),
+        parts=[
+            RigidPartExport(
+                part_name="base",
+                material="default",
+                visual_obj_rel="v/v.obj",
+                visual_glb_rel="v/v.glb",
+                collision=CollisionDecompositionResult(
+                    hull_count=1,
+                    total_collision_vertices=8,
+                    total_collision_faces=12,
+                    visual_volume_m3=0.001,
+                    collision_volume_m3=0.001,
+                    volume_diff_pct=0.0,
+                    hulls=[
+                        CollisionHullInfo(
+                            hull_name="h0",
+                            obj_rel_path="c/h0.obj",
+                            vertex_count=8,
+                            face_count=12,
+                            volume_m3=0.001,
+                        )
+                    ],
+                ),
+                inertia=InertiaProperties(
+                    mass_kg=1.5,
+                    center_of_mass_m=[0.0, 0.0, 0.0],
+                    inertia_tensor_kg_m2=[0.01, 0.01, 0.01, 0.0, 0.0, 0.0],
+                    diagonal_inertia_kg_m2=[0.01, 0.01, 0.01],
+                    is_positive_definite=True,
+                ),
+            )
+        ],
+    )
+    dim, issues = run_gate_b_mujoco_smoke(mjcf, dummy_sim)
+    assert dim.status == "FAIL"
+    assert any(i.code == "PHYSICS_JOINT_FROZEN" for i in issues)
+
+
+def test_doctor_detects_inertia_triangle_inequality_and_usd_errors(tmp_path: Path) -> None:
+    """坏包回归：Doctor 拦截违反三角不等式的惯量、USD 断链贴图及 UsdValidation 违规。"""
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+
+    urdf_dir = tmp_path / "urdf"
+    urdf_dir.mkdir()
+    (urdf_dir / "bad.urdf").write_text(
+        """<robot name="bad">
+  <link name="base">
+    <inertial>
+      <mass value="1.0" />
+      <inertia ixx="0.001" iyy="0.001" izz="0.01" ixy="0" ixz="0" iyz="0" />
+    </inertial>
+  </link>
+</robot>
+""",
+        encoding="utf-8",
+    )
+
+    usd_dir = tmp_path / "usd"
+    usd_dir.mkdir()
+    bad_usd = usd_dir / "bad.usda"
+    stage = Usd.Stage.CreateNew(str(bad_usd))
+    root = UsdGeom.Xform.Define(stage, "/bad")
+    stage.SetDefaultPrim(root.GetPrim())
+    mass_api = UsdPhysics.MassAPI.Apply(root.GetPrim())
+    mass_api.CreateDiagonalInertiaAttr(Gf.Vec3f(0.01, 0.01, 0.01))
+    # 故意不写 PrincipalAxes 且绑定不存在的贴图路径
+    tex = UsdShade.Shader.Define(stage, "/bad/Tex")
+    tex.CreateIdAttr("UsdUVTexture")
+    tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set("../textures/missing_tex.png")
+    stage.GetRootLayer().Save()
+
+    diag = diagnose_and_fix(tmp_path, auto_fix=False)
+    codes = {i.code for i in diag.issues}
+    assert "NON_POSITIVE_INERTIA" in codes
+    assert "MISSING_TEXTURE_FILE" in codes
+    assert "USD_COMPLIANCE_ERROR" in codes
+
+    fixed = diagnose_and_fix(tmp_path, auto_fix=True)
+    # 惯量应被自动修复，但缺失贴图与 UsdValidation 错误仍不可自动修复
+    inertia_issues = [i for i in fixed.issues if i.code == "NON_POSITIVE_INERTIA"]
+    assert inertia_issues and all(i.fixed for i in inertia_issues)
+    assert not fixed.is_healthy

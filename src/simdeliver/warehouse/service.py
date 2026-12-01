@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, Integer, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, sessionmaker
 
 from simdeliver.models.asset_version import AssetSummary, AssetVersion, VersionDiff
@@ -338,76 +339,217 @@ class WarehouseService:
         tag: str | None = None,
         search: str | None = None,
     ) -> list[dict[str, Any]]:
-        """多维度检索入库资产（支持 PostgreSQL JSONB 原生过滤与 SQLite 兼容回退）。"""
+        """多维度检索入库资产（PostgreSQL 下推原生 JSONB SQL 过滤，SQLite 兼容回退）。"""
         with self.session_factory() as session:
-            stmt = select(AssetORM).order_by(AssetORM.created_at.desc())
-            if category:
-                stmt = stmt.where(AssetORM.category == category)
-            if is_articulated is not None:
-                stmt = stmt.where(AssetORM.is_articulated == is_articulated)
-
-            assets = list(session.execute(stmt).scalars())
-            results: list[dict[str, Any]] = []
-            for asset in assets:
-                if tag and tag not in (asset.tags or []):
-                    continue
-                if search and search.lower() not in asset.asset_id.lower() and search.lower() not in asset.name.lower():
-                    continue
-
-                versions = list(
-                    session.execute(
-                        select(AssetVersionORM).where(AssetVersionORM.asset_id == asset.asset_id)
-                    ).scalars()
+            is_pg = session.bind is not None and session.bind.dialect.name == "postgresql"
+            if is_pg:
+                return self._query_assets_postgresql(
+                    session,
+                    category=category,
+                    qa_grade=qa_grade,
+                    is_articulated=is_articulated,
+                    max_convex_hulls=max_convex_hulls,
+                    max_faces=max_faces,
+                    min_score=min_score,
+                    tag=tag,
+                    search=search,
                 )
-                if not versions:
-                    continue
-                versions.sort(key=lambda v: parse_semver(v.semver), reverse=True)
+            return self._query_assets_sqlite_fallback(
+                session,
+                category=category,
+                qa_grade=qa_grade,
+                is_articulated=is_articulated,
+                max_convex_hulls=max_convex_hulls,
+                max_faces=max_faces,
+                min_score=min_score,
+                tag=tag,
+                search=search,
+            )
 
-                # 优先展示 latest_published_version，否则展示最新入库版本
-                selected = versions[0]
-                if asset.latest_published_version:
-                    pub = next((v for v in versions if v.semver == asset.latest_published_version), None)
-                    if pub is not None:
-                        selected = pub
-
-                manifest_meta = selected.manifest_json.get("metadata", {})
-                qr_dims = selected.quality_report_json.get("dimensions", {})
-                hulls = int(qr_dims.get("collision", {}).get("convex_hulls", manifest_meta.get("collision_hulls", 0)))
-                faces = int(manifest_meta.get("visual_faces", 0))
-
-                if qa_grade and selected.qa_grade != qa_grade:
-                    continue
-                if min_score is not None and selected.qa_score < min_score:
-                    continue
-                if max_convex_hulls is not None and hulls > max_convex_hulls:
-                    continue
-                if max_faces is not None and faces > max_faces:
-                    continue
-
-                results.append(
-                    {
-                        "asset": AssetSummary(
-                            asset_id=asset.asset_id,
-                            name=asset.name,
-                            category=asset.category,  # type: ignore[arg-type]
-                            tags=list(asset.tags or []),
-                            is_articulated=asset.is_articulated,
-                            latest_published_version=asset.latest_published_version,
-                            created_at=asset.created_at,
-                        ).model_dump(mode="json"),
-                        "latest_version": {
-                            "semver": selected.semver,
-                            "lifecycle_status": selected.lifecycle_status,
-                            "qa_grade": selected.qa_grade,
-                            "qa_score": selected.qa_score,
-                            "visual_faces": faces,
-                            "collision_hulls": hulls,
-                            "ingested_at": selected.ingested_at.isoformat(),
-                        },
-                        "version_count": len(versions),
-                    }
+    def _query_assets_postgresql(
+        self,
+        session: Session,
+        category: str | None,
+        qa_grade: str | None,
+        is_articulated: bool | None,
+        max_convex_hulls: int | None,
+        max_faces: int | None,
+        min_score: float | None,
+        tag: str | None,
+        search: str | None,
+    ) -> list[dict[str, Any]]:
+        """PostgreSQL 方言下使用 SQL JOIN + 原生 JSONB 运算符（@> / #>>）下推过滤条件，零 N+1 查询。"""
+        ver_stats = (
+            select(
+                AssetVersionORM.asset_id.label("asset_id"),
+                func.count(AssetVersionORM.id).label("version_count"),
+                func.max(AssetVersionORM.ingested_at).label("max_ingested_at"),
+            )
+            .group_by(AssetVersionORM.asset_id)
+            .subquery()
+        )
+        stmt = (
+            select(AssetORM, AssetVersionORM, ver_stats.c.version_count)
+            .join(ver_stats, AssetORM.asset_id == ver_stats.c.asset_id)
+            .join(AssetVersionORM, AssetORM.asset_id == AssetVersionORM.asset_id)
+            .where(
+                or_(
+                    AssetVersionORM.semver == AssetORM.latest_published_version,
+                    (AssetORM.latest_published_version.is_(None))
+                    & (AssetVersionORM.ingested_at == ver_stats.c.max_ingested_at),
                 )
-            return results
+            )
+            .order_by(AssetORM.created_at.desc())
+        )
+        if category:
+            stmt = stmt.where(AssetORM.category == category)
+        if is_articulated is not None:
+            stmt = stmt.where(AssetORM.is_articulated == is_articulated)
+        if tag:
+            # PostgreSQL JSONB @> 包含查询
+            stmt = stmt.where(cast(AssetORM.tags, JSONB).contains([tag]))
+        if search:
+            pattern = f"%{search}%"
+            stmt = stmt.where(or_(AssetORM.asset_id.ilike(pattern), AssetORM.name.ilike(pattern)))
+        if qa_grade:
+            stmt = stmt.where(AssetVersionORM.qa_grade == qa_grade)
+        if min_score is not None:
+            stmt = stmt.where(AssetVersionORM.qa_score >= min_score)
+        if max_faces is not None:
+            stmt = stmt.where(
+                cast(
+                    func.jsonb_extract_path_text(
+                        cast(AssetVersionORM.manifest_json, JSONB), "metadata", "visual_faces"
+                    ),
+                    Integer,
+                )
+                <= max_faces
+            )
+        if max_convex_hulls is not None:
+            stmt = stmt.where(
+                cast(
+                    func.jsonb_extract_path_text(
+                        cast(AssetVersionORM.quality_report_json, JSONB),
+                        "dimensions",
+                        "collision",
+                        "convex_hulls",
+                    ),
+                    Integer,
+                )
+                <= max_convex_hulls
+            )
+
+        rows = session.execute(stmt).all()
+        results: list[dict[str, Any]] = []
+        for asset, selected, ver_count in rows:
+            manifest_meta = selected.manifest_json.get("metadata", {})
+            qr_dims = selected.quality_report_json.get("dimensions", {})
+            hulls = int(qr_dims.get("collision", {}).get("convex_hulls", manifest_meta.get("collision_hulls", 0)))
+            faces = int(manifest_meta.get("visual_faces", 0))
+            results.append(
+                self._format_query_row(asset, selected, faces=faces, hulls=hulls, version_count=int(ver_count))
+            )
+        return results
+
+    def _query_assets_sqlite_fallback(
+        self,
+        session: Session,
+        category: str | None,
+        qa_grade: str | None,
+        is_articulated: bool | None,
+        max_convex_hulls: int | None,
+        max_faces: int | None,
+        min_score: float | None,
+        tag: str | None,
+        search: str | None,
+    ) -> list[dict[str, Any]]:
+        """SQLite 单元测试兼容回退（批量拉取避免 N+1 查询）。"""
+        stmt = select(AssetORM).order_by(AssetORM.created_at.desc())
+        if category:
+            stmt = stmt.where(AssetORM.category == category)
+        if is_articulated is not None:
+            stmt = stmt.where(AssetORM.is_articulated == is_articulated)
+
+        assets = list(session.execute(stmt).scalars())
+        if not assets:
+            return []
+
+        asset_ids = [a.asset_id for a in assets]
+        all_versions = list(
+            session.execute(
+                select(AssetVersionORM).where(AssetVersionORM.asset_id.in_(asset_ids))
+            ).scalars()
+        )
+        versions_by_asset: dict[str, list[AssetVersionORM]] = {}
+        for ver in all_versions:
+            versions_by_asset.setdefault(ver.asset_id, []).append(ver)
+
+        results: list[dict[str, Any]] = []
+        for asset in assets:
+            if tag and tag not in (asset.tags or []):
+                continue
+            if search and search.lower() not in asset.asset_id.lower() and search.lower() not in asset.name.lower():
+                continue
+
+            versions = versions_by_asset.get(asset.asset_id, [])
+            if not versions:
+                continue
+            versions.sort(key=lambda v: parse_semver(v.semver), reverse=True)
+
+            selected = versions[0]
+            if asset.latest_published_version:
+                pub = next((v for v in versions if v.semver == asset.latest_published_version), None)
+                if pub is not None:
+                    selected = pub
+
+            manifest_meta = selected.manifest_json.get("metadata", {})
+            qr_dims = selected.quality_report_json.get("dimensions", {})
+            hulls = int(qr_dims.get("collision", {}).get("convex_hulls", manifest_meta.get("collision_hulls", 0)))
+            faces = int(manifest_meta.get("visual_faces", 0))
+
+            if qa_grade and selected.qa_grade != qa_grade:
+                continue
+            if min_score is not None and selected.qa_score < min_score:
+                continue
+            if max_convex_hulls is not None and hulls > max_convex_hulls:
+                continue
+            if max_faces is not None and faces > max_faces:
+                continue
+
+            results.append(
+                self._format_query_row(asset, selected, faces=faces, hulls=hulls, version_count=len(versions))
+            )
+        return results
+
+    @staticmethod
+    def _format_query_row(
+        asset: AssetORM,
+        selected: AssetVersionORM,
+        faces: int,
+        hulls: int,
+        version_count: int,
+    ) -> dict[str, Any]:
+        return {
+            "asset": AssetSummary(
+                asset_id=asset.asset_id,
+                name=asset.name,
+                category=asset.category,  # type: ignore[arg-type]
+                tags=list(asset.tags or []),
+                is_articulated=asset.is_articulated,
+                latest_published_version=asset.latest_published_version,
+                created_at=asset.created_at,
+            ).model_dump(mode="json"),
+            "latest_version": {
+                "semver": selected.semver,
+                "lifecycle_status": selected.lifecycle_status,
+                "qa_grade": selected.qa_grade,
+                "qa_score": selected.qa_score,
+                "visual_faces": faces,
+                "collision_hulls": hulls,
+                "ingested_at": selected.ingested_at.isoformat(),
+            },
+            "version_count": version_count,
+        }
 
     def list_versions(self, asset_id: str) -> list[AssetVersion]:
         """列出指定资产的所有入库版本（按 SemVer 降序）。"""
@@ -487,67 +629,63 @@ class WarehouseService:
             return row, manifest, qr
 
     def list_samples(self, asset_id: str | None = None) -> list[dict[str, Any]]:
-        """列出已切出的黄金/定制 Sample 目录记录。"""
+        """列出已切出的黄金/定制 Sample 目录记录（单次 SQL JOIN 无 N+1）。"""
         with self.session_factory() as session:
-            stmt = select(SampleCatalogORM).order_by(SampleCatalogORM.created_at.desc())
-            rows = list(session.execute(stmt).scalars())
-            out: list[dict[str, Any]] = []
-            for row in rows:
-                ver = session.execute(
-                    select(AssetVersionORM).where(AssetVersionORM.id == row.asset_version_id)
-                ).scalar_one()
-                if asset_id and ver.asset_id != asset_id:
-                    continue
-                out.append(
-                    {
-                        "sample_id": row.sample_id,
-                        "asset_version_id": str(row.asset_version_id),
-                        "asset_id": ver.asset_id,
-                        "semver": ver.semver,
-                        "sample_type": row.sample_type,
-                        "client_profile": row.client_profile,
-                        "target_faces": row.target_faces,
-                        "archive_uri": row.archive_uri,
-                        "archive_sha256": row.archive_sha256,
-                        "delivery_readme_uri": row.delivery_readme_uri,
-                        "created_at": row.created_at.isoformat(),
-                    }
-                )
-            return out
+            stmt = (
+                select(SampleCatalogORM, AssetVersionORM)
+                .join(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
+                .order_by(SampleCatalogORM.created_at.desc())
+            )
+            if asset_id:
+                stmt = stmt.where(AssetVersionORM.asset_id == asset_id)
+            rows = session.execute(stmt).all()
+            return [
+                {
+                    "sample_id": row.sample_id,
+                    "asset_version_id": str(row.asset_version_id),
+                    "asset_id": ver.asset_id,
+                    "semver": ver.semver,
+                    "sample_type": row.sample_type,
+                    "client_profile": row.client_profile,
+                    "target_faces": row.target_faces,
+                    "archive_uri": row.archive_uri,
+                    "archive_sha256": row.archive_sha256,
+                    "delivery_readme_uri": row.delivery_readme_uri,
+                    "created_at": row.created_at.isoformat(),
+                }
+                for row, ver in rows
+            ]
 
     def list_deliveries(self, client_name: str | None = None, delivery_id: str | None = None) -> list[dict[str, Any]]:
-        """检索客户交付溯源台账（支持按客户名模糊查询或交付流水号精确查询）。"""
+        """检索客户交付溯源台账（单次三表 SQL JOIN，支持按客户名模糊查询或交付流水号精确查询）。"""
         with self.session_factory() as session:
-            stmt = select(DeliveryRecordORM).order_by(DeliveryRecordORM.delivered_at.desc())
+            stmt = (
+                select(DeliveryRecordORM, SampleCatalogORM, AssetVersionORM)
+                .join(SampleCatalogORM, DeliveryRecordORM.sample_id == SampleCatalogORM.sample_id)
+                .join(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
+                .order_by(DeliveryRecordORM.delivered_at.desc())
+            )
             if delivery_id:
                 stmt = stmt.where(DeliveryRecordORM.delivery_id == delivery_id)
             if client_name:
                 stmt = stmt.where(DeliveryRecordORM.client_name.ilike(f"%{client_name}%"))
-            rows = list(session.execute(stmt).scalars())
-            out: list[dict[str, Any]] = []
-            for row in rows:
-                sample = session.execute(
-                    select(SampleCatalogORM).where(SampleCatalogORM.sample_id == row.sample_id)
-                ).scalar_one()
-                ver = session.execute(
-                    select(AssetVersionORM).where(AssetVersionORM.id == sample.asset_version_id)
-                ).scalar_one()
-                out.append(
-                    {
-                        "delivery_id": row.delivery_id,
-                        "sample_id": row.sample_id,
-                        "asset_id": ver.asset_id,
-                        "semver": ver.semver,
-                        "client_profile": sample.client_profile,
-                        "client_name": row.client_name,
-                        "purpose": row.purpose,
-                        "doc_gate_verified": row.doc_gate_verified,
-                        "notes": row.notes,
-                        "archive_sha256": sample.archive_sha256,
-                        "delivered_at": row.delivered_at.isoformat(),
-                    }
-                )
-            return out
+            rows = session.execute(stmt).all()
+            return [
+                {
+                    "delivery_id": row.delivery_id,
+                    "sample_id": row.sample_id,
+                    "asset_id": ver.asset_id,
+                    "semver": ver.semver,
+                    "client_profile": sample.client_profile,
+                    "client_name": row.client_name,
+                    "purpose": row.purpose,
+                    "doc_gate_verified": row.doc_gate_verified,
+                    "notes": row.notes,
+                    "archive_sha256": sample.archive_sha256,
+                    "delivered_at": row.delivered_at.isoformat(),
+                }
+                for row, sample, ver in rows
+            ]
 
     def _orm_to_asset_version(
         self,

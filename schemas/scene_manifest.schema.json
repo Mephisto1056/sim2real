@@ -1,0 +1,166 @@
+{
+  "$defs": {
+    "FileEntry": {
+      "additionalProperties": false,
+      "description": "Single file entry inside a delivery package or version snapshot.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path inside the package.",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "format": {
+          "description": "File format identifier (e.g. usda, urdf, glb).",
+          "minLength": 1,
+          "title": "Format",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "Exact file size in bytes.",
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "format",
+        "size_bytes",
+        "sha256"
+      ],
+      "title": "FileEntry",
+      "type": "object"
+    },
+    "ScenePlacement": {
+      "additionalProperties": false,
+      "description": "场景中单个资产实例的位姿、语义类别与可操作属性定义（Z-up 右手系，单位 m / rad）。",
+      "properties": {
+        "instance_id": {
+          "minLength": 1,
+          "title": "Instance Id",
+          "type": "string"
+        },
+        "asset_ref": {
+          "description": "格式: <asset_id>@<semver>",
+          "minLength": 3,
+          "title": "Asset Ref",
+          "type": "string"
+        },
+        "pose_xyz_m": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Pose Xyz M",
+          "type": "array"
+        },
+        "rpy_rad": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Rpy Rad",
+          "type": "array"
+        },
+        "semantic_class": {
+          "default": "object",
+          "minLength": 1,
+          "title": "Semantic Class",
+          "type": "string"
+        },
+        "affordance": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affordance",
+          "type": "array"
+        }
+      },
+      "required": [
+        "instance_id",
+        "asset_ref"
+      ],
+      "title": "ScenePlacement",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "多物体语义场景交付包清单契约（`scene_manifest.json`）。",
+  "properties": {
+    "schema_version": {
+      "default": "1.0.0",
+      "description": "Semantic version string in MAJOR.MINOR.PATCH format.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "scene_id": {
+      "minLength": 1,
+      "title": "Scene Id",
+      "type": "string"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "coordinate_system": {
+      "default": "Z-up",
+      "enum": [
+        "Z-up",
+        "Y-up"
+      ],
+      "title": "Coordinate System",
+      "type": "string"
+    },
+    "unit": {
+      "default": "meter",
+      "title": "Unit",
+      "type": "string"
+    },
+    "objects": {
+      "items": {
+        "$ref": "#/$defs/ScenePlacement"
+      },
+      "minItems": 1,
+      "title": "Objects",
+      "type": "array"
+    },
+    "usd_scene_path": {
+      "minLength": 1,
+      "title": "Usd Scene Path",
+      "type": "string"
+    },
+    "mjcf_scene_path": {
+      "minLength": 1,
+      "title": "Mjcf Scene Path",
+      "type": "string"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/FileEntry"
+      },
+      "title": "Files",
+      "type": "array"
+    }
+  },
+  "required": [
+    "scene_id",
+    "generated_at",
+    "objects",
+    "usd_scene_path",
+    "mjcf_scene_path"
+  ],
+  "title": "SceneManifest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

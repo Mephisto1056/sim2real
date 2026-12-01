@@ -22,7 +22,9 @@ import logging
 from pathlib import Path
 
 from simdeliver import __version__
+from simdeliver.batch import run_batch_pipeline
 from simdeliver.blender_ops import standardize_from_ingest
+from simdeliver.scene import assemble_scene_from_yaml
 from simdeliver.config import get_settings
 from simdeliver.doctor import diagnose_and_fix
 from simdeliver.ingest import ingest_asset
@@ -108,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     std_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
     std_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
+    std_cmd.add_argument("--crop-ground", action="store_true", help="Crop bottom ground scan plane.")
 
     sim_cmd = subparsers.add_parser(
         "export-sim",
@@ -125,6 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     sim_cmd.add_argument("--material", type=str, default="default", help="Default material density key.")
     sim_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
     sim_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
+    sim_cmd.add_argument("--crop-ground", action="store_true", help="Crop bottom ground scan plane.")
 
     doc_cmd = subparsers.add_parser(
         "doctor",
@@ -151,6 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_cmd.add_argument("--material", type=str, default="default", help="Default material density key.")
     run_cmd.add_argument("--target-faces", type=int, default=5000, help="Target triangle face budget.")
     run_cmd.add_argument("--skip-render", action="store_true", help="Skip 4-view preview rendering.")
+    run_cmd.add_argument(
+        "--crop-ground",
+        action="store_true",
+        help="Crop bottom ground/tabletop scan plane fragments before cleaning.",
+    )
     run_cmd.add_argument(
         "--ingest",
         action="store_true",
@@ -221,6 +230,33 @@ def build_parser() -> argparse.ArgumentParser:
     serve_cmd.add_argument("--host", type=str, default="127.0.0.1")
     serve_cmd.add_argument("--port", type=int, default=8000)
 
+    batch_cmd = subparsers.add_parser(
+        "batch-run",
+        help="Run multi-worker batch pipeline with failure isolation, --resume, and yield report.",
+    )
+    batch_cmd.add_argument("--input-dir", "-i", type=Path, required=True, help="Directory of raw assets/assemblies.")
+    batch_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Batch output root directory.")
+    batch_cmd.add_argument("--workers", "-w", type=int, default=2, help="Number of parallel worker processes.")
+    batch_cmd.add_argument("--resume", action="store_true", help="Skip assets that already have a PASS quality_report.json.")
+    batch_cmd.add_argument("--category", type=str, default="tabletop", choices=["tabletop", "articulated_furniture", "scene", "other"])
+    batch_cmd.add_argument("--material", type=str, default="default")
+    batch_cmd.add_argument("--target-faces", type=int, default=5000)
+    batch_cmd.add_argument("--skip-render", action="store_true")
+    batch_cmd.add_argument("--crop-ground", action="store_true")
+
+    scene_cmd = subparsers.add_parser(
+        "assemble-scene",
+        help="Assemble a multi-object semantic scene (USD + MJCF) from scene.yaml.",
+    )
+    scene_cmd.add_argument("--scene", "-s", type=Path, required=True, help="Path to scene.yaml.")
+    scene_cmd.add_argument("--output-dir", "-o", type=Path, required=True, help="Output scene package dir.")
+
+    val_cmd = subparsers.add_parser(
+        "validate",
+        help="Validate a delivery package against JSON Schemas and Gate C SHA-256 doc parity.",
+    )
+    val_cmd.add_argument("pkg_dir", type=Path, help="Delivery package directory to validate.")
+
     return parser
 
 
@@ -256,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             target_faces=args.target_faces,
             skip_render=args.skip_render,
+            crop_ground=args.crop_ground,
         )
         print(result.model_dump_json(indent=2))
         return 0
@@ -267,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             target_faces=args.target_faces,
             skip_render=args.skip_render,
+            crop_ground=args.crop_ground,
         )
         sim_res = run_sim_export(
             asset_id=baseline.asset_id,
@@ -293,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             material=args.material,
             target_faces=args.target_faces,
             skip_render=args.skip_render,
+            crop_ground=args.crop_ground,
         )
         print(run_res.quality_report.model_dump_json(indent=2))
         if args.ingest and run_res.overall_status == "PASS":
@@ -360,7 +399,62 @@ def main(argv: list[str] | None = None) -> int:
         uvicorn.run(app, host=args.host, port=args.port)
         return 0
 
+    if args.command == "batch-run":
+        report = run_batch_pipeline(
+            input_dir=args.input_dir,
+            output_dir=args.output_dir,
+            workers=args.workers,
+            resume=args.resume,
+            category=args.category,
+            material=args.material,
+            target_faces=args.target_faces,
+            skip_render=args.skip_render,
+            crop_ground=args.crop_ground,
+        )
+        print(report.model_dump_json(indent=2))
+        return 0 if report.error_count == 0 and report.failed_count == 0 else 1
+
+    if args.command == "assemble-scene":
+        scene_manifest = assemble_scene_from_yaml(args.scene, args.output_dir)
+        print(scene_manifest.model_dump_json(indent=2))
+        return 0
+
+    if args.command == "validate":
+        return _run_validate_command(args.pkg_dir)
+
     parser.print_help()
+    return 0
+
+
+def _run_validate_command(pkg_dir: Path) -> int:
+    """独立校验交付目录的 JSON Schema 合规性（manifest/quality_report）与 Gate C SHA256 一致性。"""
+    import json
+    import jsonschema
+    from simdeliver.qa_gate import verify_gate_c_doc_parity
+
+    resolved = pkg_dir.resolve()
+    schemas_dir = resolved / "schemas"
+    if not schemas_dir.is_dir():
+        schemas_dir = get_settings().schemas_dir
+
+    for data_name, schema_name in (
+        ("manifest.json", "manifest.schema.json"),
+        ("quality_report.json", "quality_report.schema.json"),
+    ):
+        data_path = resolved / data_name
+        schema_path = schemas_dir / schema_name
+        if not data_path.is_file():
+            print(f"FAIL: Missing {data_path}")
+            return 1
+        data_obj = json.loads(data_path.read_text(encoding="utf-8"))
+        schema_obj = json.loads(schema_path.read_text(encoding="utf-8"))
+        jsonschema.validate(instance=data_obj, schema=schema_obj)
+
+    doc_dim, issues = verify_gate_c_doc_parity(resolved, resolved / "DELIVERY_README.md")
+    if doc_dim.status != "PASS":
+        print(f"FAIL: Gate C failed: {[i.message for i in issues]}")
+        return 1
+    print(f"PASS: {resolved} validated (JSON Schema + Gate C {doc_dim.verified_files_count} files)")
     return 0
 
 

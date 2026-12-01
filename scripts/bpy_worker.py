@@ -45,8 +45,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TARGET_FACES = 5000
 DEFAULT_PREVIEW_SIZE = 512
-FLOATER_MAX_FACE_COUNT = 20
-FLOATER_MAX_FACE_RATIO = 0.02
+FLOATER_MAX_FACE_COUNT = 50
+FLOATER_MAX_FACE_RATIO = 0.05
+FLOATER_MAX_AREA_RATIO = 0.03
+GROUND_BAND_M = 0.022
+GROUND_CORE_MARGIN_M = 0.012
 REMOVE_DOUBLES_DIST_M = 1e-5
 
 
@@ -74,6 +77,7 @@ def parse_worker_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--preview-size", type=int, default=DEFAULT_PREVIEW_SIZE, help="预览图边长像素")
     parser.add_argument("--skip-render", action="store_true", help="跳过 4 视角渲染（仅导出标准化网格）")
+    parser.add_argument("--crop-ground", action="store_true", help="裁切扫描件底部粘连的地板/桌面平面残片")
     parser.add_argument("--center-xy", action="store_true", default=True, help="将底面中心对齐至 XY 原点")
     parser.add_argument("--no-center-xy", action="store_false", dest="center_xy", help="保持原始 XY 坐标不居中")
     return parser.parse_args(script_args)
@@ -88,6 +92,7 @@ def standardize_in_blender(
     preview_size: int = DEFAULT_PREVIEW_SIZE,
     skip_render: bool = False,
     center_xy: bool = True,
+    crop_ground: bool = False,
 ) -> dict[str, Any]:
     """在 Blender 无头环境中完成粗模标准化、贴图固化、多格式导出与 4 视角渲染。
 
@@ -100,6 +105,7 @@ def standardize_in_blender(
         preview_size: 4 视角预览图分辨率（正方形像素）。
         skip_render: 是否跳过渲染（用于快速几何批处理）。
         center_xy: 是否将底面中心平移至 `(0, 0, 0)`；多部件装配体可关闭以保留相对位置。
+        crop_ground: 是否自动裁切真实扫描件底部粘连的地板/桌面扫描平面。
 
     Returns:
         dict[str, Any]: 包含清洗后面数、剔除碎块数、Z 轴归零误差与产物路径的指标字典。
@@ -124,7 +130,15 @@ def standardize_in_blender(
         mesh_obj.scale = (scale_factor, scale_factor, scale_factor)
     _apply_transforms(mesh_obj)
 
-    mesh_obj, removed_floaters = _remove_floating_fragments(mesh_obj)
+    # 先合并重叠顶点再分离连通块，避免 UV 接缝将同一物体误拆成上百个孤立碎片
+    _clean_bmesh_topology(mesh_obj)
+    if crop_ground:
+        _crop_ground_plane(mesh_obj)
+
+    mesh_obj, removed_floaters, after_components = _remove_floating_fragments(
+        mesh_obj,
+        drop_flat_ground=crop_ground,
+    )
     _clean_bmesh_topology(mesh_obj)
 
     before_decimate_faces = len(mesh_obj.data.polygons)
@@ -159,6 +173,7 @@ def standardize_in_blender(
         "output_dir": str(resolved_out),
         "after_vertices": after_vertices,
         "after_faces": after_faces,
+        "after_components": after_components,
         "removed_floaters": removed_floaters,
         "z_min_offset_m": round(float(z_min_offset_m), 6),
         "extents_m": extents_m,
@@ -196,6 +211,11 @@ def _import_mesh(input_path: Path, source_up: str) -> None:
                     obj.rotation_euler = Euler((math.pi / 2.0, 0.0, 0.0), "XYZ")
         return
 
+    if ext == ".fbx":
+        # Blender FBX 导入器默认自动将 FBX 轴向映射至 Z-up 世界坐标系
+        bpy.ops.import_scene.fbx(filepath=str(input_path))
+        return
+
     raise ValueError(f"不支持的 Blender 导入格式: {ext}")
 
 
@@ -226,15 +246,84 @@ def _apply_transforms(obj: bpy.types.Object) -> None:
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
 
-def _remove_floating_fragments(obj: bpy.types.Object) -> tuple[bpy.types.Object, int]:
-    """按连通块面数阈值剔除孤立悬浮噪点碎块，返回合并后的主对象与剔除碎块数量。"""
+def _crop_ground_plane(
+    obj: bpy.types.Object,
+    ground_band_m: float = GROUND_BAND_M,
+    core_margin_m: float = GROUND_CORE_MARGIN_M,
+) -> int:
+    """裁切真实扫描件底部粘连的水平地板/桌面扫描平面，保留主体底部轮廓。
+
+    工程依据：扫描件底部的地板通常远宽于物体主体 XY 投影；先基于 `z > z_min + ground_band_m`
+    的上部主体计算核心 XY 包络，再裁除底部薄层中超出核心包络的裙边三角面。
+    """
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    if not bm.verts or not bm.faces:
+        bm.free()
+        return 0
+
+    zs = [v.co.z for v in bm.verts]
+    z_min = min(zs)
+    z_max = max(zs)
+    height = z_max - z_min
+    if height < ground_band_m * 1.5:
+        bm.free()
+        return 0
+
+    # 取上部 72% 主体顶点估算核心 XY 包络，避免倾斜地板边缘顶点污染包络范围
+    core_z_thresh = z_min + max(ground_band_m, height * 0.28)
+    cutoff_z = z_min + max(ground_band_m, min(0.048, height * 0.26))
+    core_verts = [v for v in bm.verts if v.co.z > core_z_thresh]
+    if not core_verts:
+        bm.free()
+        return 0
+
+    cx_min = min(v.co.x for v in core_verts) - core_margin_m
+    cx_max = max(v.co.x for v in core_verts) + core_margin_m
+    cy_min = min(v.co.y for v in core_verts) - core_margin_m
+    cy_max = max(v.co.y for v in core_verts) + core_margin_m
+
+    to_delete = []
+    for face in bm.faces:
+        center = face.calc_center_median()
+        if center.z > cutoff_z:
+            continue
+        outside_core = (
+            center.x < cx_min
+            or center.x > cx_max
+            or center.y < cy_min
+            or center.y > cy_max
+        )
+        # 超出主体 XY 投影的底部面，或极薄底层近水平地面片，均视为扫描地面残片予以裁除
+        is_flat_bottom = abs(face.normal.z) >= 0.85 and center.z <= (z_min + 0.012)
+        if outside_core or is_flat_bottom:
+            to_delete.append(face)
+
+    deleted_count = len(to_delete)
+    if deleted_count > 0 and deleted_count < len(bm.faces):
+        bmesh.ops.delete(bm, geom=to_delete, context="FACES")
+        # 清理失去面连接的孤立顶点
+        orphan_verts = [v for v in bm.verts if not v.link_faces]
+        if orphan_verts:
+            bmesh.ops.delete(bm, geom=orphan_verts, context="VERTS")
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    bm.free()
+    return deleted_count
+
+
+def _remove_floating_fragments(
+    obj: bpy.types.Object,
+    drop_flat_ground: bool = False,
+) -> tuple[bpy.types.Object, int, int]:
+    """按连通块面数与表面积占比自适应剔除孤立悬浮噪点，返回主对象、剔除数与剩余连通块数。"""
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
 
     total_faces = len(obj.data.polygons)
     if total_faces == 0:
-        return obj, 0
+        return obj, 0, 1
 
     obj_name = obj.name
     bpy.ops.object.mode_set(mode="EDIT")
@@ -244,15 +333,35 @@ def _remove_floating_fragments(obj: bpy.types.Object) -> tuple[bpy.types.Object,
 
     parts = [o for o in bpy.context.selected_objects if o.type == "MESH"]
     if len(parts) <= 1:
-        return (parts[0] if parts else obj), 0
+        return (parts[0] if parts else obj), 0, len(parts) or 1
 
-    parts.sort(key=lambda o: len(o.data.polygons), reverse=True)
+    def _part_area(part_obj: bpy.types.Object) -> float:
+        return float(sum(p.area for p in part_obj.data.polygons))
+
+    total_area = max(sum(_part_area(p) for p in parts), 1e-12)
+    parts.sort(key=lambda o: (_part_area(o), len(o.data.polygons)), reverse=True)
+    main_min_v, _ = _compute_world_aabb(parts[0])
+
     keep_parts: list[bpy.types.Object] = [parts[0]]
     removed = 0
 
     for part in parts[1:]:
         face_cnt = len(part.data.polygons)
-        if face_cnt < FLOATER_MAX_FACE_COUNT and (face_cnt / total_faces) < FLOATER_MAX_FACE_RATIO:
+        face_ratio = face_cnt / total_faces
+        area_ratio = _part_area(part) / total_area
+        p_min, p_max = _compute_world_aabb(part)
+        is_thin_ground_patch = (
+            drop_flat_ground
+            and (p_max.z - p_min.z) < 0.025
+            and p_max.z <= main_min_v.z + 0.030
+            and area_ratio < 0.25
+        )
+
+        if (
+            face_cnt < FLOATER_MAX_FACE_COUNT
+            or (face_ratio < FLOATER_MAX_FACE_RATIO and area_ratio < FLOATER_MAX_AREA_RATIO)
+            or is_thin_ground_patch
+        ):
             bpy.data.objects.remove(part, do_unlink=True)
             removed += 1
         else:
@@ -262,12 +371,13 @@ def _remove_floating_fragments(obj: bpy.types.Object) -> tuple[bpy.types.Object,
     for part in keep_parts:
         part.select_set(True)
     bpy.context.view_layer.objects.active = keep_parts[0]
+    remaining_count = len(keep_parts)
     if len(keep_parts) > 1:
         bpy.ops.object.join()
 
     surviving = bpy.context.view_layer.objects.active
     surviving.name = obj_name
-    return surviving, removed
+    return surviving, removed, remaining_count
 
 
 def _clean_bmesh_topology(obj: bpy.types.Object) -> None:
@@ -415,6 +525,28 @@ def _rewrite_mtl_relative_textures(mtl_path: Path, textures_dir: Path) -> None:
     mtl_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _select_render_engine(scene: bpy.types.Scene) -> None:
+    """选择可用的渲染引擎（兼容 Blender 4.2+ BLENDER_EEVEE_NEXT 与无 GPU 回退 CYCLES CPU）。"""
+    available = {
+        item.identifier
+        for item in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items
+    }
+    for candidate in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
+        if candidate in available:
+            scene.render.engine = candidate
+            return
+    _configure_cycles_cpu(scene)
+
+
+def _configure_cycles_cpu(scene: bpy.types.Scene) -> None:
+    """配置 Cycles CPU 低采样快速无头渲染（用于无 OpenGL/GPU 的 Linux 容器）。"""
+    scene.render.engine = "CYCLES"
+    if hasattr(scene, "cycles"):
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 16
+        scene.cycles.use_denoising = False
+
+
 def _render_four_views(
     obj: bpy.types.Object,
     previews_dir: Path,
@@ -422,7 +554,7 @@ def _render_four_views(
 ) -> dict[str, str]:
     """自动布置三点光源与 4 视角相机，渲染 `front / side / top / iso` 预览图。"""
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
+    _select_render_engine(scene)
     scene.render.resolution_x = resolution
     scene.render.resolution_y = resolution
     scene.render.resolution_percentage = 100
@@ -467,7 +599,16 @@ def _render_four_views(
 
         out_png = previews_dir / f"{view_name}.png"
         scene.render.filepath = str(out_png)
-        bpy.ops.render.render(write_still=True)
+        try:
+            bpy.ops.render.render(write_still=True)
+        except RuntimeError as exc:
+            # 无头 Linux 容器无 DISPLAY/OpenGL 时 EEVEE 可能失败，自动降级至 Cycles CPU
+            if scene.render.engine != "CYCLES":
+                logger.warning("EEVEE 渲染失败 (%s)，自动回退至 CYCLES CPU 渲染", exc)
+                _configure_cycles_cpu(scene)
+                bpy.ops.render.render(write_still=True)
+            else:
+                raise
         rendered[view_name] = str(out_png)
 
     return rendered
@@ -501,6 +642,7 @@ def main(argv: list[str] | None = None) -> int:
         preview_size=args.preview_size,
         skip_render=args.skip_render,
         center_xy=args.center_xy,
+        crop_ground=args.crop_ground,
     )
     print(json.dumps(metrics, ensure_ascii=False))
     return 0

@@ -18,13 +18,18 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import re
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from pydantic import Field
+from pxr import Sdf, Usd, UsdValidation
 
 from simdeliver.models.common import StrictModel
 
@@ -32,6 +37,7 @@ __all__ = [
     "DoctorIssue",
     "DoctorReport",
     "diagnose_and_fix",
+    "run_usd_compliance_check",
     "build_arg_parser",
     "main",
 ]
@@ -107,6 +113,14 @@ def diagnose_and_fix(stage_dir: Path, auto_fix: bool = True) -> DoctorReport:
     for mjcf_path in sorted(resolved.rglob("*.xml")):
         if mjcf_path.name == "scene.xml" or mjcf_path.parent.name == "mjcf":
             issues.extend(_check_and_fix_mjcf(mjcf_path, resolved, auto_fix=auto_fix))
+
+    for usd_path in sorted(resolved.rglob("*.usd*")):
+        if usd_path.suffix.lower() in {".usda", ".usdc", ".usd"}:
+            issues.extend(_check_and_fix_usd(usd_path, resolved, auto_fix=auto_fix))
+            issues.extend(run_usd_compliance_check(usd_path))
+
+    for glb_path in sorted(resolved.rglob("*.glb")):
+        issues.extend(_check_gltf_validator(glb_path))
 
     fixed_count = sum(1 for item in issues if item.fixed)
     unfixable = sum(1 for item in issues if not item.fixed and item.severity == "ERROR")
@@ -292,24 +306,33 @@ def _check_and_fix_urdf(urdf_path: Path, stage_dir: Path, auto_fix: bool) -> lis
             )
 
     for inertia_el in root.findall(".//inertial/inertia"):
-        diag_keys = ("ixx", "iyy", "izz")
-        vals = [float(inertia_el.attrib.get(k, "0")) for k in diag_keys]
-        if any(v <= 0.0 for v in vals):
+        ixx = float(inertia_el.attrib.get("ixx", "0"))
+        iyy = float(inertia_el.attrib.get("iyy", "0"))
+        izz = float(inertia_el.attrib.get("izz", "0"))
+        ixy = float(inertia_el.attrib.get("ixy", "0"))
+        ixz = float(inertia_el.attrib.get("ixz", "0"))
+        iyz = float(inertia_el.attrib.get("iyz", "0"))
+        mat = np.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]], dtype=np.float64)
+        if not _is_valid_inertia_matrix(mat):
             fixed = False
             action = None
             if auto_fix:
-                for k, v in zip(diag_keys, vals):
-                    if v <= 0.0:
-                        inertia_el.attrib[k] = f"{MIN_SAFE_INERTIA_KG_M2:.8f}"
+                fixed_mat = _project_positive_definite_inertia(mat)
+                inertia_el.attrib["ixx"] = f"{fixed_mat[0, 0]:.8f}"
+                inertia_el.attrib["iyy"] = f"{fixed_mat[1, 1]:.8f}"
+                inertia_el.attrib["izz"] = f"{fixed_mat[2, 2]:.8f}"
+                inertia_el.attrib["ixy"] = f"{fixed_mat[0, 1]:.8f}"
+                inertia_el.attrib["ixz"] = f"{fixed_mat[0, 2]:.8f}"
+                inertia_el.attrib["iyz"] = f"{fixed_mat[1, 2]:.8f}"
                 modified = True
                 fixed = True
-                action = "已将非正对角惯量修正为正定安全值"
+                action = "已修正非正定或违反三角不等式的 URDF 惯量张量"
             issues.append(
                 DoctorIssue(
                     code="NON_POSITIVE_INERTIA",
                     file_path=str(urdf_path),
                     severity="ERROR",
-                    message=f"URDF 存在非正对角惯量分量: {vals}",
+                    message=f"URDF 惯量张量非正定或违反主惯量三角不等式: diag={[ixx, iyy, izz]}",
                     fixed=fixed,
                     fix_action=action,
                 )
@@ -366,6 +389,58 @@ def _check_and_fix_mjcf(mjcf_path: Path, stage_dir: Path, auto_fix: bool) -> lis
                     fix_action=action,
                 )
             )
+
+        if "fullinertia" in inertial_el.attrib:
+            vals = [float(x) for x in inertial_el.attrib["fullinertia"].split()]
+            if len(vals) == 6:
+                ixx, iyy, izz, ixy, ixz, iyz = vals
+                mat = np.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]], dtype=np.float64)
+                if not _is_valid_inertia_matrix(mat):
+                    fixed = False
+                    action = None
+                    if auto_fix:
+                        fm = _project_positive_definite_inertia(mat)
+                        inertial_el.attrib["fullinertia"] = (
+                            f"{fm[0, 0]:.8f} {fm[1, 1]:.8f} {fm[2, 2]:.8f} "
+                            f"{fm[0, 1]:.8f} {fm[0, 2]:.8f} {fm[1, 2]:.8f}"
+                        )
+                        modified = True
+                        fixed = True
+                        action = "已修正 MJCF fullinertia 为严格正定"
+                    issues.append(
+                        DoctorIssue(
+                            code="NON_POSITIVE_INERTIA",
+                            file_path=str(mjcf_path),
+                            severity="ERROR",
+                            message=f"MJCF fullinertia 非正定或违反三角不等式: {vals}",
+                            fixed=fixed,
+                            fix_action=action,
+                        )
+                    )
+
+        if "diaginertia" in inertial_el.attrib:
+            vals = [float(x) for x in inertial_el.attrib["diaginertia"].split()]
+            if len(vals) == 3:
+                mat = np.diag(vals)
+                if not _is_valid_inertia_matrix(mat):
+                    fixed = False
+                    action = None
+                    if auto_fix:
+                        fm = _project_positive_definite_inertia(mat)
+                        inertial_el.attrib["diaginertia"] = f"{fm[0, 0]:.8f} {fm[1, 1]:.8f} {fm[2, 2]:.8f}"
+                        modified = True
+                        fixed = True
+                        action = "已修正 MJCF diaginertia 为严格正定"
+                    issues.append(
+                        DoctorIssue(
+                            code="NON_POSITIVE_INERTIA",
+                            file_path=str(mjcf_path),
+                            severity="ERROR",
+                            message=f"MJCF diaginertia 非正定或违反三角不等式: {vals}",
+                            fixed=fixed,
+                            fix_action=action,
+                        )
+                    )
 
     if modified:
         ET.indent(root, space="  ")
@@ -445,6 +520,202 @@ def _inspect_mesh_ref(
             None,
         )
     return None, None
+
+
+def _is_valid_inertia_matrix(mat: np.ndarray) -> bool:
+    """校验 3x3 惯量张量是否严格正定且满足主惯量三角不等式 (I1 + I2 > I3)。"""
+    sym = 0.5 * (mat + mat.T)
+    eigvals = np.linalg.eigvalsh(sym)
+    if np.any(eigvals <= 0.0):
+        return False
+    s = np.sort(eigvals)
+    return bool(s[0] + s[1] > s[2])
+
+
+def _project_positive_definite_inertia(mat: np.ndarray) -> np.ndarray:
+    """将非正定或违反三角不等式的 3x3 惯量张量投影到合法物理正定空间。"""
+    sym = 0.5 * (mat + mat.T)
+    eigvals, eigvecs = np.linalg.eigh(sym)
+    clamped = np.maximum(eigvals, MIN_SAFE_INERTIA_KG_M2)
+    order = np.argsort(clamped)
+    # 若最小两个主惯量之和仍不大于最大主惯量，则等比例抬升最小特征值满足三角不等式
+    if clamped[order[0]] + clamped[order[1]] <= clamped[order[2]]:
+        deficit = clamped[order[2]] - (clamped[order[0]] + clamped[order[1]]) + MIN_SAFE_INERTIA_KG_M2
+        clamped[order[0]] += 0.5 * deficit
+        clamped[order[1]] += 0.5 * deficit
+    fixed = eigvecs @ np.diag(clamped) @ eigvecs.T
+    return 0.5 * (fixed + fixed.T)
+
+
+def _check_and_fix_usd(usd_path: Path, stage_dir: Path, auto_fix: bool) -> list[DoctorIssue]:
+    """检查并修复 OpenUSD (`.usda`/`.usdc`) 中的 AssetPath 贴图/引用断链、绝对路径与大小写失配。"""
+    issues: list[DoctorIssue] = []
+    try:
+        stage = Usd.Stage.Open(str(usd_path))
+    except Exception as exc:
+        issues.append(
+            DoctorIssue(
+                code="USD_OPEN_FAILED",
+                file_path=str(usd_path),
+                severity="ERROR",
+                message=f"无法打开 USD Stage: {exc}",
+                fixed=False,
+            )
+        )
+        return issues
+
+    if stage is None:
+        return issues
+
+    modified = False
+    for prim in stage.Traverse():
+        for attr in prim.GetAttributes():
+            val = attr.Get()
+            if not isinstance(val, Sdf.AssetPath) or not val.path:
+                continue
+            ref = val.path
+            if _is_abs_ref(ref):
+                candidate = _find_candidate_in_stage(stage_dir, Path(ref.replace("\\", "/")).name)
+                fixed = False
+                action = None
+                if auto_fix and candidate is not None:
+                    rel_new = _relpath_posix(usd_path.parent, candidate)
+                    attr.Set(Sdf.AssetPath(rel_new))
+                    modified = True
+                    fixed = True
+                    action = f"已将 USD 绝对引用替换为相对路径: {rel_new}"
+                issues.append(
+                    DoctorIssue(
+                        code="ABSOLUTE_TEXTURE_PATH",
+                        file_path=str(usd_path),
+                        severity="ERROR",
+                        message=f"USD Prim {prim.GetPath()} 包含宿主机绝对路径: {ref}",
+                        fixed=fixed,
+                        fix_action=action,
+                    )
+                )
+                continue
+
+            exists, mismatched, real_path = _resolve_exact_case(usd_path.parent, ref)
+            if not exists:
+                issues.append(
+                    DoctorIssue(
+                        code="MISSING_TEXTURE_FILE",
+                        file_path=str(usd_path),
+                        severity="ERROR",
+                        message=f"USD Prim {prim.GetPath()} 引用的外部资源不存在: {ref}",
+                        fixed=False,
+                    )
+                )
+            elif mismatched and real_path is not None:
+                fixed = False
+                action = None
+                if auto_fix:
+                    rel_new = _relpath_posix(usd_path.parent, real_path)
+                    attr.Set(Sdf.AssetPath(rel_new))
+                    modified = True
+                    fixed = True
+                    action = f"已修正 USD 引用大小写失配: {ref} -> {rel_new}"
+                issues.append(
+                    DoctorIssue(
+                        code="LINUX_CASE_MISMATCH",
+                        file_path=str(usd_path),
+                        severity="ERROR",
+                        message=f"USD 引用路径在 Linux 下大小写失配: {ref}",
+                        fixed=fixed,
+                        fix_action=action,
+                    )
+                )
+
+    if modified:
+        stage.GetRootLayer().Save()
+    return issues
+
+
+def run_usd_compliance_check(usd_path: Path) -> list[DoctorIssue]:
+    """调用 Pixar 官方 `pxr.UsdValidation`（原 `usdchecker` 内核）执行 OpenUSD 合规性校验。
+
+    说明：零新增外部依赖直接复用 `usd-core` 附带的 `UsdValidation.ValidationRegistry`，
+    后续如需扩展 NVIDIA `usd-validation-nvidia` 插件规则，只需在同一 Registry 加载对应插件即可。
+    """
+    issues: list[DoctorIssue] = []
+    try:
+        stage = Usd.Stage.Open(str(usd_path))
+    except Exception as exc:
+        issues.append(
+            DoctorIssue(
+                code="USD_COMPLIANCE_ERROR",
+                file_path=str(usd_path),
+                severity="ERROR",
+                message=f"UsdValidation 无法加载 Stage: {exc}",
+                fixed=False,
+            )
+        )
+        return issues
+
+    if stage is None:
+        return issues
+
+    registry = UsdValidation.ValidationRegistry()
+    validators = []
+    for meta in registry.GetAllValidatorMetadata():
+        validator = registry.GetOrLoadValidatorByName(meta.name)
+        if validator is not None:
+            validators.append(validator)
+
+    if not validators:
+        return issues
+
+    ctx = UsdValidation.ValidationContext(validators)
+    for err in ctx.Validate(stage):
+        err_type = err.GetType()
+        if err_type == UsdValidation.ValidationErrorType.Error:
+            issues.append(
+                DoctorIssue(
+                    code="USD_COMPLIANCE_ERROR",
+                    file_path=str(usd_path),
+                    severity="ERROR",
+                    message=f"[UsdValidation] {err.GetMessage()}",
+                    fixed=False,
+                )
+            )
+        elif err_type == UsdValidation.ValidationErrorType.Warn:
+            issues.append(
+                DoctorIssue(
+                    code="USD_COMPLIANCE_WARN",
+                    file_path=str(usd_path),
+                    severity="WARNING",
+                    message=f"[UsdValidation] {err.GetMessage()}",
+                    fixed=False,
+                )
+            )
+    return issues
+
+
+def _check_gltf_validator(glb_path: Path) -> list[DoctorIssue]:
+    """若系统安装 Khronos `gltf_validator`，对 `.glb` 执行官方规范校验（未安装则跳过）。"""
+    bin_path = shutil.which("gltf_validator")
+    if not bin_path:
+        return []
+    proc = subprocess.run([bin_path, "-o", "-p", str(glb_path)], capture_output=True, text=True, check=False)
+    if proc.returncode == 0:
+        return []
+    try:
+        payload = json.loads(proc.stdout or "{}")
+        num_errors = int(payload.get("issues", {}).get("numErrors", 1))
+    except Exception:
+        num_errors = 1
+    if num_errors <= 0:
+        return []
+    return [
+        DoctorIssue(
+            code="GLTF_VALIDATOR_ERROR",
+            file_path=str(glb_path),
+            severity="ERROR",
+            message=f"Khronos glTF-Validator 发现 {num_errors} 处规范错误",
+            fixed=False,
+        )
+    ]
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

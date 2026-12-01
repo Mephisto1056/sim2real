@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import trimesh
-from pxr import Gf, Usd, UsdGeom, UsdPhysics
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from simdeliver.ingest.models import AssemblyJointSpec
 from simdeliver.sim_export.models import RigidPartExport, SimExportError
@@ -45,8 +45,9 @@ def export_openusd(
     joints: list[AssemblyJointSpec],
     stage_dir: Path,
     usd_path: Path,
+    export_usdc: bool = True,
 ) -> Path:
-    """导出包含 `UsdPhysics` 刚体、质量惯量与凸包碰撞层的 OpenUSD (`.usda`) 文件。
+    """导出包含 `UsdPhysics` 刚体、质量惯量、物理材质、UV 贴图与凸包碰撞层的 OpenUSD (`.usda`/`.usdc`) 文件。
 
     说明：USD Stage 统一设定为 `Z-up`、`metersPerUnit = 1.0`；`UsdPhysics.RevoluteJoint`
     的角度限位单位为度（deg），因此需将内部弧度限位乘以 `180/π` 转换。
@@ -55,8 +56,9 @@ def export_openusd(
         asset_id: 资产唯一标识。
         parts: 刚体部件导出列表。
         joints: 可动关节列表（单品为空）。
-        stage_dir: 资产输出根目录，用于解析相对网格路径。
+        stage_dir: 资产输出根目录，用于解析相对网格与贴图路径。
         usd_path: 目标 `.usda` 输出路径。
+        export_usdc: 是否同步导出二进制 `.usdc` 文件（默认 `True`）。
 
     Returns:
         Path: 已保存的 `.usda` 文件路径。
@@ -76,6 +78,18 @@ def export_openusd(
     if joints:
         UsdPhysics.ArticulationRootAPI.Apply(root_xform.GetPrim())
 
+    # 定义共享 Looks 作用域、物理材质（静/动摩擦与弹性）及漫反射贴图着色器
+    UsdGeom.Scope.Define(stage, f"/{root_name}/Looks")
+    phys_mat = UsdShade.Material.Define(stage, f"/{root_name}/Looks/PhysicsMaterial")
+    phys_mat_api = UsdPhysics.MaterialAPI.Apply(phys_mat.GetPrim())
+    phys_mat_api.CreateStaticFrictionAttr(0.6)
+    phys_mat_api.CreateDynamicFrictionAttr(0.5)
+    phys_mat_api.CreateRestitutionAttr(0.05)
+
+    rel_prefix = _relative_prefix(usd_path.parent, stage_dir)
+    diffuse_tex_name = _select_diffuse_texture(stage_dir / "textures")
+    tex_rel_path = f"{rel_prefix}textures/{diffuse_tex_name}" if diffuse_tex_name else None
+
     part_prim_paths: dict[str, str] = {}
     for part in parts:
         safe_part = _sanitize_usd_ident(part.part_name)
@@ -94,23 +108,34 @@ def export_openusd(
         mass_api.CreateCenterOfMassAttr(Gf.Vec3f(float(com[0]), float(com[1]), float(com[2])))
         diag = part.inertia.diagonal_inertia_kg_m2
         mass_api.CreateDiagonalInertiaAttr(Gf.Vec3f(float(diag[0]), float(diag[1]), float(diag[2])))
+        # UsdPhysics RigidBodyChecker 要求 diagonalInertia 与 principalAxes 成对声明
+        mass_api.CreatePrincipalAxesAttr(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
 
-        # 写入视觉网格
+        # 写入视觉网格（含 primvars:st UV）并绑定 UsdPreviewSurface 材质
         vis_mesh = _load_mesh_for_export(stage_dir / part.visual_obj_rel)
         vis_prim = UsdGeom.Mesh.Define(stage, f"{part_path}/visual")
-        _populate_usd_mesh(vis_prim, vis_mesh)
+        _populate_usd_mesh(vis_prim, vis_mesh, include_uv=True)
+        vis_mat = _create_usd_preview_material(
+            stage,
+            f"/{root_name}/Looks/{safe_part}_Mat",
+            tex_rel_path=tex_rel_path,
+        )
+        UsdShade.MaterialBindingAPI.Apply(vis_prim.GetPrim()).Bind(vis_mat)
 
-        # 写入 CoACD 凸包碰撞体并绑定 MeshCollisionAPI (convexHull)
+        # 写入 CoACD 凸包碰撞体并绑定 MeshCollisionAPI (convexHull) 与 PhysicsMaterial
         UsdGeom.Scope.Define(stage, f"{part_path}/collisions")
         for hull in part.collision.hulls:
             safe_hull = _sanitize_usd_ident(hull.hull_name)
             hull_mesh = _load_mesh_for_export(stage_dir / hull.obj_rel_path)
             col_prim = UsdGeom.Mesh.Define(stage, f"{part_path}/collisions/{safe_hull}")
             col_prim.CreatePurposeAttr(UsdGeom.Tokens.guide)
-            _populate_usd_mesh(col_prim, hull_mesh)
+            _populate_usd_mesh(col_prim, hull_mesh, include_uv=False)
             UsdPhysics.CollisionAPI.Apply(col_prim.GetPrim())
             mesh_col_api = UsdPhysics.MeshCollisionAPI.Apply(col_prim.GetPrim())
             mesh_col_api.CreateApproximationAttr("convexHull")
+            UsdShade.MaterialBindingAPI.Apply(col_prim.GetPrim()).Bind(
+                phys_mat, materialPurpose="physics"
+            )
 
     if joints:
         UsdGeom.Scope.Define(stage, f"/{root_name}/joints")
@@ -122,20 +147,24 @@ def export_openusd(
             if not parent_prim or not child_prim:
                 raise SimExportError(f"关节 {joint.name} 引用了未知部件: {joint.parent} -> {joint.child}")
 
-            axis_token = _dominant_axis_token(joint.axis)
+            axis_token, axis_sign = _dominant_axis_with_sign(joint.axis)
+            low_lim, high_lim = float(joint.limits[0]), float(joint.limits[1])
+            if axis_sign < 0:
+                # USD Joint axis 仅支持正轴 X/Y/Z，负向轴需对调并取反上下限以保持运动方向一致
+                low_lim, high_lim = -high_lim, -low_lim
             origin_vec = Gf.Vec3f(float(joint.origin[0]), float(joint.origin[1]), float(joint.origin[2]))
 
             if joint.joint_type == "revolute":
                 usd_joint = UsdPhysics.RevoluteJoint.Define(stage, joint_path)
                 usd_joint.CreateAxisAttr(axis_token)
                 # USD RevoluteJoint 限位单位为度 (deg)，内部配置为弧度 (rad)
-                usd_joint.CreateLowerLimitAttr(math.degrees(float(joint.limits[0])))
-                usd_joint.CreateUpperLimitAttr(math.degrees(float(joint.limits[1])))
+                usd_joint.CreateLowerLimitAttr(math.degrees(low_lim))
+                usd_joint.CreateUpperLimitAttr(math.degrees(high_lim))
             else:
                 usd_joint = UsdPhysics.PrismaticJoint.Define(stage, joint_path)
                 usd_joint.CreateAxisAttr(axis_token)
-                usd_joint.CreateLowerLimitAttr(float(joint.limits[0]))
-                usd_joint.CreateUpperLimitAttr(float(joint.limits[1]))
+                usd_joint.CreateLowerLimitAttr(low_lim)
+                usd_joint.CreateUpperLimitAttr(high_lim)
 
             usd_joint.CreateBody0Rel().SetTargets([parent_prim])
             usd_joint.CreateBody1Rel().SetTargets([child_prim])
@@ -143,6 +172,9 @@ def export_openusd(
             usd_joint.CreateLocalPos1Attr(origin_vec)
 
     stage.GetRootLayer().Save()
+    if export_usdc and usd_path.suffix.lower() == ".usda":
+        usdc_path = usd_path.with_suffix(".usdc")
+        stage.GetRootLayer().Export(str(usdc_path))
     return usd_path
 
 
@@ -275,7 +307,16 @@ def export_mjcf(
         },
     )
     ET.SubElement(asset_el, "material", {"name": "grid_mat", "texture": "grid_tex", "texrepeat": "4 4"})
-    ET.SubElement(asset_el, "material", {"name": "visual_mat", "rgba": "0.78 0.80 0.84 1"})
+    diffuse_tex_name = _select_diffuse_texture(stage_dir / "textures")
+    if diffuse_tex_name:
+        ET.SubElement(
+            asset_el,
+            "texture",
+            {"type": "2d", "name": "visual_tex", "file": f"{rel_prefix}textures/{diffuse_tex_name}"},
+        )
+        ET.SubElement(asset_el, "material", {"name": "visual_mat", "texture": "visual_tex"})
+    else:
+        ET.SubElement(asset_el, "material", {"name": "visual_mat", "rgba": "0.78 0.80 0.84 1"})
 
     for part in parts:
         ET.SubElement(
@@ -427,14 +468,83 @@ def _load_mesh_for_export(mesh_path: Path) -> trimesh.Trimesh:
     return loaded
 
 
-def _populate_usd_mesh(usd_mesh: UsdGeom.Mesh, mesh: trimesh.Trimesh) -> None:
-    """将 `trimesh.Trimesh` 顶点与三角面索引写入 `UsdGeom.Mesh` prim。"""
+def _populate_usd_mesh(
+    usd_mesh: UsdGeom.Mesh,
+    mesh: trimesh.Trimesh,
+    include_uv: bool = False,
+) -> None:
+    """将 `trimesh.Trimesh` 顶点、三角面索引与可选 UV (`primvars:st`) 写入 `UsdGeom.Mesh` prim。"""
     points = [Gf.Vec3f(float(v[0]), float(v[1]), float(v[2])) for v in mesh.vertices]
     face_counts = [3] * len(mesh.faces)
     face_indices = [int(idx) for face in mesh.faces for idx in face]
     usd_mesh.CreatePointsAttr(points)
     usd_mesh.CreateFaceVertexCountsAttr(face_counts)
     usd_mesh.CreateFaceVertexIndicesAttr(face_indices)
+
+    if include_uv:
+        uv_arr = getattr(mesh.visual, "uv", None)
+        if uv_arr is not None and len(uv_arr) == len(mesh.vertices):
+            primvars_api = UsdGeom.PrimvarsAPI(usd_mesh)
+            st_primvar = primvars_api.CreatePrimvar(
+                "st",
+                Sdf.ValueTypeNames.TexCoord2fArray,
+                UsdGeom.Tokens.vertex,
+            )
+            st_primvar.Set([Gf.Vec2f(float(uv[0]), float(uv[1])) for uv in uv_arr])
+
+
+def _select_diffuse_texture(textures_dir: Path) -> str | None:
+    """从 `./textures/` 中挑选优先用于漫反射的贴图文件名。"""
+    if not textures_dir.is_dir():
+        return None
+    exts = {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".webp"}
+    candidates = sorted(
+        p.name for p in textures_dir.iterdir() if p.is_file() and p.suffix.lower() in exts
+    )
+    if not candidates:
+        return None
+    for kw in ("albedo", "basecolor", "base_color", "diffuse", "color"):
+        for name in candidates:
+            if kw in name.lower():
+                return name
+    return candidates[0]
+
+
+def _create_usd_preview_material(
+    stage: Usd.Stage,
+    mat_path: str,
+    tex_rel_path: str | None = None,
+) -> UsdShade.Material:
+    """创建标准 `UsdPreviewSurface` 材质节点（含可选 `UsdUVTexture` 贴图绑定）。"""
+    material = UsdShade.Material.Define(stage, mat_path)
+    pbr = UsdShade.Shader.Define(stage, f"{mat_path}/PreviewSurface")
+    pbr.CreateIdAttr("UsdPreviewSurface")
+    pbr.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.55)
+    pbr.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+
+    if tex_rel_path:
+        st_reader = UsdShade.Shader.Define(stage, f"{mat_path}/PrimvarReader")
+        st_reader.CreateIdAttr("UsdPrimvarReader_float2")
+        st_reader.CreateInput("varname", Sdf.ValueTypeNames.Token).Set("st")
+        st_reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+
+        tex_shader = UsdShade.Shader.Define(stage, f"{mat_path}/DiffuseTexture")
+        tex_shader.CreateIdAttr("UsdUVTexture")
+        tex_shader.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(tex_rel_path)
+        tex_shader.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("repeat")
+        tex_shader.CreateInput("wrapT", Sdf.ValueTypeNames.Token).Set("repeat")
+        tex_shader.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+            st_reader.ConnectableAPI(), "result"
+        )
+        tex_shader.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+        pbr.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
+            tex_shader.ConnectableAPI(), "rgb"
+        )
+    else:
+        pbr.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.78, 0.80, 0.84))
+
+    material.CreateSurfaceOutput().ConnectToSource(pbr.ConnectableAPI(), "surface")
+    return material
 
 
 def _sanitize_usd_ident(name: str) -> str:
@@ -445,11 +555,12 @@ def _sanitize_usd_ident(name: str) -> str:
     return cleaned
 
 
-def _dominant_axis_token(axis: list[float]) -> str:
-    """提取关节轴向向量的主轴标识（`X` / `Y` / `Z`）。"""
+def _dominant_axis_with_sign(axis: list[float]) -> tuple[str, int]:
+    """提取关节轴向向量的主轴标识（`X` / `Y` / `Z`）与正负方向符号。"""
     abs_vals = [abs(axis[0]), abs(axis[1]), abs(axis[2])]
     idx = abs_vals.index(max(abs_vals))
-    return ("X", "Y", "Z")[idx]
+    sign = -1 if axis[idx] < 0.0 else 1
+    return ("X", "Y", "Z")[idx], sign
 
 
 def _relative_prefix(from_dir: Path, to_dir: Path) -> str:

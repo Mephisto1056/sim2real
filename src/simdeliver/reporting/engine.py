@@ -56,6 +56,7 @@ __all__ = [
     "compute_config_hash",
     "build_and_write_manifest",
     "render_delivery_readme",
+    "render_quality_report_docs",
     "build_and_write_quality_report",
 ]
 
@@ -100,7 +101,7 @@ _DELIVERY_README_TEMPLATE = """# {{ manifest.asset_id }} (`v{{ manifest.version 
 {% endfor %}{% endif %}
 
 ## 3. Python 加载验证代码
-
+{% if manifest.exports.mjcf %}
 ### MuJoCo 加载示例
 ```python
 import mujoco
@@ -110,7 +111,7 @@ data = mujoco.MjData(model)
 for _ in range(100):
     mujoco.mj_step(model, data)
 ```
-
+{% endif %}{% if manifest.exports.usd %}
 ### OpenUSD 加载示例
 ```python
 from pxr import Usd
@@ -118,7 +119,7 @@ from pxr import Usd
 stage = Usd.Stage.Open("{{ manifest.exports.usd }}")
 assert stage.GetDefaultPrim() is not None
 ```
-
+{% endif %}{% if manifest.exports.urdf %}
 ### URDF (SAPIEN / ROS) 加载示例
 ```python
 from pathlib import Path
@@ -126,6 +127,15 @@ from pathlib import Path
 urdf_text = Path("{{ manifest.exports.urdf }}").read_text(encoding="utf-8")
 assert "<robot" in urdf_text
 ```
+{% endif %}{% if manifest.exports.visual_glb and not manifest.exports.mjcf and not manifest.exports.usd and not manifest.exports.urdf %}
+### glTF / GLB 视觉网格加载示例
+```python
+import trimesh
+
+scene = trimesh.load("{{ manifest.exports.visual_glb }}")
+assert scene is not None
+```
+{% endif %}
 
 ## 4. 全文件清单与 SHA256 核对表
 
@@ -392,7 +402,11 @@ def build_and_write_quality_report(
 
     before_coord: CoordinateSystem = "Y-up" if baseline.input_format in {"glb", "gltf"} else "Z-up"
     before_comp = baseline.topology.connected_components
-    after_comp = max(1, before_comp - blender_res.removed_floaters)
+    after_comp = (
+        blender_res.after_components
+        if blender_res.after_components is not None
+        else max(1, before_comp - blender_res.removed_floaters)
+    )
 
     now = datetime.now(timezone.utc)
     report = QualityReport(
@@ -439,7 +453,21 @@ def build_and_write_quality_report(
         for k, v in blender_res.previews.items()
         if Path(v).is_file()
     }
+    md_path, html_path = render_quality_report_docs(report, resolved_stage, previews=rel_previews)
+    return report, json_path, md_path, html_path
+
+
+def render_quality_report_docs(
+    report: QualityReport,
+    stage_dir: Path,
+    previews: dict[str, str] | None = None,
+) -> tuple[Path, Path]:
+    """根据 `QualityReport` 对象渲染 `QUALITY_REPORT.md` 与 `QUALITY_REPORT.html`（供切片器复用）。"""
+    resolved_stage = stage_dir.resolve()
+    md_path = resolved_stage / "QUALITY_REPORT.md"
+    html_path = resolved_stage / "QUALITY_REPORT.html"
     env = Environment(loader=BaseLoader(), autoescape=False)
+    rel_previews = previews or {}
     md_path.write_text(
         env.from_string(_QUALITY_MD_TEMPLATE).render(report=report, previews=rel_previews),
         encoding="utf-8",
@@ -448,7 +476,7 @@ def build_and_write_quality_report(
         env.from_string(_QUALITY_HTML_TEMPLATE).render(report=report, previews=rel_previews),
         encoding="utf-8",
     )
-    return report, json_path, md_path, html_path
+    return md_path, html_path
 
 
 def _collect_package_files(stage_dir: Path) -> list[FileEntry]:

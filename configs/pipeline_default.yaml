@@ -19,6 +19,11 @@ qa_gates:
     max_degenerate_faces: 0
     max_z_min_offset_m: 0.0001
     max_non_manifold_ratio: 0.02
+    mass_limits_kg:
+      tabletop: { warn: 3.0, blocking: 8.0 }
+      articulated_furniture: { warn: 80.0, blocking: 250.0 }
+      scene: { warn: 200.0, blocking: 500.0 }
+      other: { warn: 25.0, blocking: 80.0 }
   compatibility:
     max_missing_textures: 0
     max_absolute_paths: 0

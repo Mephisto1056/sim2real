@@ -128,8 +128,9 @@ class IngestBaselineReport(StrictModel):
     """Step 1 上游粗模接入与初筛全量基线报告。"""
 
     asset_id: str = Field(min_length=1)
+    category: AssetCategory = "tabletop"
     input_path: str = Field(min_length=1)
-    input_format: Literal["glb", "gltf", "obj", "ply", "assembly_yaml"]
+    input_format: Literal["glb", "gltf", "obj", "ply", "fbx", "assembly_yaml"]
     source_sha256: SHA256Str
     file_size_bytes: int = Field(ge=0)
     is_articulated: bool = False

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -225,7 +226,16 @@ class S3ObjectStoreBackend(ObjectStoreBackend):
             raise RuntimeError(
                 "S3ObjectStoreBackend requires 'boto3' installed when STORAGE_URI uses s3://"
             ) from exc
-        self._client = boto3.client("s3")
+        endpoint_url = os.getenv("S3_ENDPOINT_URL") or os.getenv("AWS_ENDPOINT_URL")
+        self._client = boto3.client("s3", endpoint_url=endpoint_url)
+        self._ensure_bucket_exists()
+
+    def _ensure_bucket_exists(self) -> None:
+        """若目标 S3 / MinIO Bucket 尚不存在则自动创建。"""
+        try:
+            self._client.head_bucket(Bucket=self.bucket)
+        except Exception:
+            self._client.create_bucket(Bucket=self.bucket)
 
     def _key(self, rel: str) -> str:
         return f"{self.prefix}/{rel}" if self.prefix else rel

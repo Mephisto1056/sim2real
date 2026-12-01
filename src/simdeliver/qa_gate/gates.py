@@ -150,6 +150,49 @@ def evaluate_gate_a(
             )
         )
 
+    # 按品类检查刚体估算质量合理性，防止地面残片或单位异常导致“13kg 桌面单品”误拿 S 级
+    default_mass_limits = {
+        "tabletop": {"warn": 3.0, "blocking": 8.0},
+        "articulated_furniture": {"warn": 80.0, "blocking": 250.0},
+        "scene": {"warn": 200.0, "blocking": 500.0},
+        "other": {"warn": 25.0, "blocking": 80.0},
+    }
+    mass_limits = geom_cfg.get("mass_limits_kg", default_mass_limits)
+    cat_limit = mass_limits.get(baseline.category, default_mass_limits["other"])
+    warn_mass_kg = float(cat_limit.get("warn", 25.0))
+    block_mass_kg = float(cat_limit.get("blocking", 80.0))
+    if sim_res.total_mass_kg > block_mass_kg:
+        geom_status = "FAIL"
+        geom_score -= 30.0
+        issues.append(
+            QualityIssue(
+                code="PHYS_MASS_OUT_OF_RANGE",
+                dimension="geometry",
+                severity="BLOCKING",
+                message=(
+                    f"品类 {baseline.category} 估算总质量 {sim_res.total_mass_kg:.3f}kg "
+                    f"严重超出合理上限 {block_mass_kg:.1f}kg（疑似粘连地板残片或单位比例错误）。"
+                ),
+                remediation="启用 --crop-ground 裁切底部扫描地面或核对材质密度与单位缩放。",
+            )
+        )
+    elif sim_res.total_mass_kg > warn_mass_kg:
+        geom_score -= 12.0
+        if geom_status == "PASS":
+            geom_status = "WARN"
+        issues.append(
+            QualityIssue(
+                code="PHYS_MASS_HIGH_WARN",
+                dimension="geometry",
+                severity="WARNING",
+                message=(
+                    f"品类 {baseline.category} 估算总质量 {sim_res.total_mass_kg:.3f}kg "
+                    f"高于常规建议上限 {warn_mass_kg:.1f}kg。"
+                ),
+                remediation="请复核是否包含多余扫描背景或材质密度设置偏高。",
+            )
+        )
+
     geometry_dim = GeometryDimension(
         status=geom_status,  # type: ignore[arg-type]
         score=round(max(0.0, geom_score), 2),
@@ -207,6 +250,37 @@ def evaluate_gate_a(
             )
         )
 
+    unfixed_usd_err = [
+        i for i in doctor_res.issues if not i.fixed and i.code in {"USD_COMPLIANCE_ERROR", "USD_OPEN_FAILED"}
+    ]
+    if unfixed_usd_err:
+        comp_status = "FAIL"
+        comp_score -= 35.0
+        issues.append(
+            QualityIssue(
+                code="COMP_USD_COMPLIANCE_FAILED",
+                dimension="compatibility",
+                severity="BLOCKING",
+                message=f"OpenUSD UsdValidation 校验发现 {len(unfixed_usd_err)} 项错误: {unfixed_usd_err[0].message}",
+                remediation="检查 .usda/.usdc 中的 UsdPhysics/UsdShade 规范及相对路径引用。",
+            )
+        )
+
+    unfixed_phys_err = [
+        i for i in doctor_res.issues if not i.fixed and i.code in {"NON_POSITIVE_INERTIA", "NON_POSITIVE_MASS"}
+    ]
+    if unfixed_phys_err:
+        comp_status = "FAIL"
+        comp_score -= 35.0
+        issues.append(
+            QualityIssue(
+                code="COMP_INVALID_INERTIA_OR_MASS",
+                dimension="compatibility",
+                severity="BLOCKING",
+                message=f"存在 {len(unfixed_phys_err)} 项未修复的质量或非正定惯量错误: {unfixed_phys_err[0].message}",
+            )
+        )
+
     compatibility_dim = CompatibilityDimension(
         status=comp_status,  # type: ignore[arg-type]
         score=round(max(0.0, comp_score), 2),
@@ -257,13 +331,27 @@ def evaluate_gate_a(
                 )
             )
 
+    concavity_preserved = _check_concavity_preserved(sim_res)
+    if not concavity_preserved:
+        col_status = "FAIL"
+        col_score -= 35.0
+        issues.append(
+            QualityIssue(
+                code="COL_CONCAVITY_LOST",
+                dimension="collision",
+                severity="BLOCKING",
+                message="检测到非凸视觉网格仅生成了单个凸包，凹腔结构已被封口丢失。",
+                remediation="降低 CoACD threshold 或调高 max_convex_hull 后重新分解。",
+            )
+        )
+
     collision_dim = CollisionDimension(
         status=col_status,  # type: ignore[arg-type]
         score=round(max(0.0, col_score), 2),
         convex_hulls=sim_res.total_convex_hulls,
         total_collision_vertices=sim_res.total_collision_vertices,
         volume_diff_pct=round(sim_res.volume_diff_pct, 4),
-        concavity_preserved=sim_res.total_convex_hulls > 1 or not baseline.is_articulated,
+        concavity_preserved=concavity_preserved,
     )
 
     return geometry_dim, compatibility_dim, collision_dim, issues
@@ -273,6 +361,7 @@ def run_gate_b_mujoco_smoke(
     mjcf_path: Path,
     sim_res: SimExportResult,
     qa_config: dict[str, Any] | None = None,
+    record_rrd_path: Path | None = None,
 ) -> tuple[PhysicsSmokeDimension, list[QualityIssue]]:
     """执行 Gate B：MuJoCo 无头物理冒烟测试（500 步重力沉降 + 关节行程测试）。
 
@@ -293,7 +382,18 @@ def run_gate_b_mujoco_smoke(
     has_nan = False
     z_history: list[float] = []
 
-    # 关节驱动目标：若存在执行器，前一半步数驱动至限位中点偏上，验证关节无卡死
+    actuated_joints: list[tuple[int, int, float, float, float]] = []
+    for act_idx in range(model.nu):
+        jnt_id = int(model.actuator_trnid[act_idx, 0])
+        if 0 <= jnt_id < model.njnt:
+            q_adr = int(model.jnt_qposadr[jnt_id])
+            low, high = float(model.actuator_ctrlrange[act_idx, 0]), float(model.actuator_ctrlrange[act_idx, 1])
+            actuated_joints.append((act_idx, q_adr, low, high, float(data.qpos[q_adr])))
+
+    q_mid_samples: dict[int, float] = {}
+    rr_rec = _init_rerun_recording(mjcf_path, sim_res, record_rrd_path)
+
+    # 关节驱动目标：若存在执行器，前一半步数驱动至限位 60% 处，实测关节行程与跟踪误差
     for step in range(sim_steps):
         if model.nu > 0:
             for act_idx in range(model.nu):
@@ -301,15 +401,22 @@ def run_gate_b_mujoco_smoke(
                 data.ctrl[act_idx] = low + 0.6 * (high - low) if step < sim_steps // 2 else low
 
         mujoco.mj_step(model, data)
+        if rr_rec is not None and step % 5 == 0:
+            _log_rerun_step(rr_rec, model, data, step)
+
+        if step == (sim_steps // 2) - 1:
+            for act_idx, q_adr, _, _, _ in actuated_joints:
+                q_mid_samples[act_idx] = float(data.qpos[q_adr])
 
         if not (np.all(np.isfinite(data.qpos)) and np.all(np.isfinite(data.qvel))):
             has_nan = True
             break
 
-        # 统计非地面 geom 的最低 Z 坐标与最大线速度/角速度模长
+        # 统计刚体原点最低 Z 与碰撞接触真实穿透深度（contact.dist < 0 表示穿透）
         if model.nbody > 1:
             body_z = float(np.min(data.xpos[1:, 2]))
-            min_z = min(min_z, body_z)
+            contact_pen = min((float(data.contact[i].dist) for i in range(data.ncon)), default=0.0)
+            min_z = min(min_z, body_z, contact_pen)
             z_history.append(float(np.mean(data.xpos[1:, 2])))
 
         if len(data.qvel) > 0:
@@ -321,12 +428,31 @@ def run_gate_b_mujoco_smoke(
 
     drift = float(abs(z_history[-1] - z_history[-50])) if len(z_history) >= 50 else 0.0
     joint_err = 0.0
-    if model.njnt > 0 and model.nu > 0:
-        # 检验关节在驱动后是否产生了有效位移
-        joint_err = 0.0 if float(np.max(np.abs(data.qpos))) >= 0.0 else 1.0
+    frozen_joints: list[str] = []
+    for act_idx, q_adr, low, high, q_init in actuated_joints:
+        span = abs(high - low)
+        target_mid = low + 0.6 * (high - low)
+        q_mid = q_mid_samples.get(act_idx, float(data.qpos[q_adr]))
+        travel = abs(q_mid - q_init)
+        joint_err = max(joint_err, abs(q_mid - target_mid))
+        if span > 1e-3 and travel < 0.05 * span:
+            jnt_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, int(model.actuator_trnid[act_idx, 0]))
+            frozen_joints.append(jnt_name or f"joint_{act_idx}")
 
     status = "PASS"
     score = 100.0
+    if frozen_joints:
+        status = "FAIL"
+        score -= 40.0
+        issues.append(
+            QualityIssue(
+                code="PHYSICS_JOINT_FROZEN",
+                dimension="physics_smoke",
+                severity="BLOCKING",
+                message=f"关节驱动后无有效行程（疑似卡死或限位异常）: {', '.join(frozen_joints)}",
+                remediation="检查关节轴向、限位范围及相邻部件碰撞体是否自碰撞卡死。",
+            )
+        )
     if has_nan:
         status = "FAIL"
         score = 0.0
@@ -515,6 +641,90 @@ def _measure_cleaned_mesh_defects(blender_res: BlenderStandardizeResult) -> tupl
 
     ratio = (total_nm / total_edges) if total_edges > 0 else 0.0
     return total_degen, ratio
+
+
+def _check_concavity_preserved(sim_res: SimExportResult) -> bool:
+    """校验非凸视觉网格是否保留凹腔结构（避免 CoACD 退化为单个封口凸包）。"""
+    stage_dir = Path(sim_res.output_dir)
+    for part in sim_res.parts:
+        vis_path = stage_dir / part.visual_obj_rel
+        if not vis_path.is_file():
+            continue
+        loaded = trimesh.load(vis_path, process=False)
+        mesh = (
+            trimesh.util.concatenate([g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)])
+            if isinstance(loaded, trimesh.Scene)
+            else loaded
+        )
+        if len(mesh.faces) < 4:
+            continue
+        if mesh.is_convex:
+            continue
+        if mesh.is_watertight:
+            hull_vol = max(abs(float(mesh.convex_hull.volume)), 1e-12)
+            vis_vol = abs(float(mesh.volume))
+            # 若视觉网格体积明显小于其外接凸包（存在凹腔），却只产出 <=1 个碰撞凸包，则判定凹腔丢失
+            if vis_vol < hull_vol * 0.92 and part.collision.hull_count <= 1:
+                return False
+        elif part.collision.hull_count <= 1:
+            return False
+    return True
+
+
+def _init_rerun_recording(
+    mjcf_path: Path,
+    sim_res: SimExportResult,
+    record_rrd_path: Path | None,
+) -> Any:
+    """若已安装 `rerun-sdk` 且指定了 `.rrd` 路径，则初始化 Rerun 3D 物理冒烟录制。"""
+    if record_rrd_path is None:
+        return None
+    try:
+        import rerun as rr  # type: ignore[import-not-found]
+    except ImportError:
+        logger.debug("未安装 rerun-sdk，跳过 sim_smoke.rrd 录制")
+        return None
+
+    record_rrd_path.parent.mkdir(parents=True, exist_ok=True)
+    rec = rr.RecordingStream(f"simdeliver_{sim_res.asset_id}")
+    rec.save(str(record_rrd_path))
+    stage_dir = Path(sim_res.output_dir)
+    for part in sim_res.parts:
+        vis_path = stage_dir / part.visual_obj_rel
+        if vis_path.is_file():
+            mesh = trimesh.load(vis_path, process=False)
+            if isinstance(mesh, trimesh.Scene):
+                mesh = mesh.to_geometry()
+            rec.log(
+                f"world/{part.part_name}/visual",
+                rr.Mesh3D(
+                    vertex_positions=np.asarray(mesh.vertices, dtype=np.float32),
+                    triangle_indices=np.asarray(mesh.faces, dtype=np.uint32),
+                ),
+                static=True,
+            )
+    return rec
+
+
+def _log_rerun_step(rec: Any, model: mujoco.MjModel, data: mujoco.MjData, step: int) -> None:
+    """将当前 MuJoCo 仿真步的刚体位姿写入 Rerun 时间轴。"""
+    try:
+        import rerun as rr  # type: ignore[import-not-found]
+
+        rec.set_time_sequence("sim_step", step)
+        for body_id in range(1, model.nbody):
+            body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body_id) or f"body_{body_id}"
+            pos = data.xpos[body_id]
+            quat_wxyz = data.xquat[body_id]
+            rec.log(
+                f"world/{body_name}",
+                rr.Transform3D(
+                    translation=pos.tolist(),
+                    rotation=rr.Quaternion(xyzw=[quat_wxyz[1], quat_wxyz[2], quat_wxyz[3], quat_wxyz[0]]),
+                ),
+            )
+    except Exception:
+        pass
 
 
 def _sha256_file(path: Path) -> str:

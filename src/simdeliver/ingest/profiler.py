@@ -49,7 +49,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_MESH_EXTENSIONS = frozenset({".glb", ".gltf", ".obj", ".ply"})
+SUPPORTED_MESH_EXTENSIONS = frozenset({".glb", ".gltf", ".obj", ".ply", ".fbx"})
 DEGENERATE_AREA_THRESHOLD = 1e-12
 # 连通块面数占总面数不足 2% 且少于 20 个面时，判定为疑似悬浮噪点碎块
 FLOATER_MAX_FACE_RATIO = 0.02
@@ -244,6 +244,7 @@ def ingest_asset(
 
     return IngestBaselineReport(
         asset_id=resolved_asset_id,
+        category=category,
         input_path=str(resolved),
         input_format=ext.lstrip("."),  # type: ignore[arg-type]
         source_sha256=compute_file_sha256(resolved),
@@ -288,6 +289,7 @@ def _ingest_assembly_yaml(yaml_path: Path, asset_id_override: str | None = None)
 
     return IngestBaselineReport(
         asset_id=resolved_asset_id,
+        category=spec.category,
         input_path=str(yaml_path),
         input_format="assembly_yaml",
         source_sha256=compute_file_sha256(yaml_path),

@@ -135,11 +135,18 @@ def run_sim_export(
     total_col_verts = sum(p.collision.total_collision_vertices for p in exported_parts)
     total_vis_vol = sum(p.collision.visual_volume_m3 for p in exported_parts)
     total_col_vol = sum(p.collision.collision_volume_m3 for p in exported_parts)
-    volume_diff_pct = (
-        abs(total_col_vol - total_vis_vol) / max(total_vis_vol, 1e-12) * 100.0
-        if total_vis_vol > 1e-12
-        else 0.0
-    )
+    if all(p.collision.is_watertight_visual for p in exported_parts):
+        volume_diff_pct = (
+            abs(total_col_vol - total_vis_vol) / max(total_vis_vol, 1e-12) * 100.0
+            if total_vis_vol > 1e-12
+            else 0.0
+        )
+    else:
+        # 含非水密扫描网格时，按碰撞体积加权汇总各部件的双向表面包络偏差率
+        volume_diff_pct = (
+            sum(p.collision.volume_diff_pct * p.collision.collision_volume_m3 for p in exported_parts)
+            / max(total_col_vol, 1e-12)
+        )
 
     return SimExportResult(
         asset_id=asset_id,

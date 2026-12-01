@@ -11,6 +11,7 @@ from simdeliver.models.asset_version import AssetVersion
 from simdeliver.models.client_profile import ClientProfile
 from simdeliver.models.manifest import Manifest
 from simdeliver.models.quality_report import QualityReport
+from simdeliver.models.scene_manifest import SceneManifest
 
 DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
 
@@ -19,6 +20,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "quality_report.schema.json": QualityReport,
     "asset_version.schema.json": AssetVersion,
     "client_profile.schema.json": ClientProfile,
+    "scene_manifest.schema.json": SceneManifest,
 }
 
 

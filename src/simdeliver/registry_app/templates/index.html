@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SimDeliver — 具身 3D 数据入库与交付管理工作台</title>
+  <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -499,12 +500,22 @@
       document.getElementById('qr-json-output').textContent = JSON.stringify(data.quality_report, null, 2);
 
       const views = Object.keys(data.manifest.exports?.previews || {});
-      document.getElementById('preview-gallery').innerHTML = views.map(v => `
+      const glbPath = data.manifest.exports?.visual_glb;
+      const rrdEntry = (data.manifest.files || []).find(f => f.path.endsWith('.rrd'));
+      const modelViewerHtml = glbPath ? `
+        <div style="grid-column: 1 / -1; background: var(--panel-alt); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span style="font-size:13px; color:var(--accent); font-weight:600;">交互式 3D 资产预览 (GLB)</span>
+            ${rrdEntry ? `<a href="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/file/${rrdEntry.path}" download style="font-size:12px; color:var(--green);">下载 Rerun 物理冒烟回放 (.rrd)</a>` : ''}
+          </div>
+          <model-viewer src="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/file/${glbPath}" camera-controls auto-rotate style="width:100%; height:300px; background:#0b1120; border-radius:6px;"></model-viewer>
+        </div>` : '';
+      document.getElementById('preview-gallery').innerHTML = modelViewerHtml + (views.map(v => `
         <div class="preview-box">
           <img src="/api/assets/${encodeURIComponent(assetId)}/versions/${semver}/previews/${v}.png" alt="${v}" />
           <div style="font-size:12px; color:var(--muted); margin-top:4px;">${v}</div>
         </div>
-      `).join('') || '<div style="color:var(--muted)">该版本未包含渲染预览图</div>';
+      `).join('') || '<div style="color:var(--muted)">该版本未包含渲染预览图</div>');
     }
 
     async function loadProfiles() {

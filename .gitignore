@@ -40,10 +40,9 @@ htmlcov/
 .DS_Store
 
 # Runtime data & large artifacts
-warehouse_store/blobs/
-warehouse_store/snapshots/
-deliveries/*.tar.gz
-deliveries/*.zip
+warehouse_store/
+.s3_cache/
+deliveries/
 sample_data/iphone_scans/*.glb
 sample_data/iphone_scans/*.obj
 *.log

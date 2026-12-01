@@ -78,6 +78,7 @@ def run_production_pipeline(
     material: str = "default",
     target_faces: int = 5000,
     skip_render: bool = False,
+    crop_ground: bool = False,
     parent_semver: SemVerStr | None = None,
 ) -> PipelineRunResult:
     """运行引擎一全链路：粗模接入 → Blender 标准化 → CoACD/仿真导出 → Doctor → 三重门禁 → 报告。
@@ -109,6 +110,7 @@ def run_production_pipeline(
         output_dir=resolved_out,
         target_faces=target_faces,
         skip_render=skip_render,
+        crop_ground=crop_ground,
     )
 
     # Step 3: CoACD 凸分解、惯量计算与 OpenUSD / URDF / MJCF 导出
@@ -155,6 +157,7 @@ def run_production_pipeline(
         mjcf_path=Path(sim_res.mjcf_path),
         sim_res=sim_res,
         qa_config=qa_config,
+        record_rrd_path=resolved_out / "previews" / "sim_smoke.rrd",
     )
     all_issues.extend(gate_b_issues)
 

@@ -73,6 +73,8 @@ def build_blender_command(
         cmd.append("--skip-render")
     if not request.center_xy:
         cmd.append("--no-center-xy")
+    if request.crop_ground:
+        cmd.append("--crop-ground")
     return cmd
 
 
@@ -142,6 +144,7 @@ def standardize_from_ingest(
     target_faces: int = 5000,
     source_up: CoordinateSystem | None = None,
     skip_render: bool = False,
+    crop_ground: bool = False,
     blender_bin: str | None = None,
 ) -> BlenderStandardizeResult:
     """衔接 Step 1 基线报告自动执行 Blender 标准化（兼容单品与 assembly.yaml 多部件）。
@@ -213,5 +216,6 @@ def standardize_from_ingest(
         source_up=inferred_up,
         skip_render=skip_render,
         center_xy=True,
+        crop_ground=crop_ground,
     )
     return run_blender_standardize(req, blender_bin=blender_bin)

@@ -71,6 +71,9 @@ class CollisionDecompositionResult(StrictModel):
     visual_volume_m3: float = Field(ge=0.0)
     collision_volume_m3: float = Field(ge=0.0)
     volume_diff_pct: float = Field(ge=0.0)
+    is_watertight_visual: bool = True
+    fidelity_metric: str = "volume_diff"
+    surface_distance_m: float | None = Field(default=None, ge=0.0)
     hulls: list[CollisionHullInfo] = Field(min_length=1)
 
 

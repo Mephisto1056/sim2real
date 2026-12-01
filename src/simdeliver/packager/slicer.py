@@ -39,6 +39,7 @@ from simdeliver.models.manifest import ExportEntries, Manifest
 from simdeliver.models.schema_export import export_all_schemas
 from simdeliver.qa_gate import verify_gate_c_doc_parity
 from simdeliver.reporting import render_delivery_readme
+from simdeliver.reporting.engine import render_quality_report_docs
 from simdeliver.warehouse.orm import AssetVersionORM, DeliveryRecordORM, SampleCatalogORM
 from simdeliver.warehouse.service import WarehouseService
 from simdeliver.warehouse.storage import compute_sha256_file
@@ -212,7 +213,8 @@ def export_custom_sample(
 
         if manifest.metadata.visual_faces > profile.target_faces:
             warnings.append(
-                f"Asset faces ({manifest.metadata.visual_faces}) exceeds profile target_faces ({profile.target_faces})."
+                f"Asset faces ({manifest.metadata.visual_faces}) exceeds profile target_faces ({profile.target_faces}). "
+                f"如需严格压减面数请重跑: simdeliver run --target-faces {profile.target_faces}"
             )
         if manifest.metadata.collision_hulls > profile.max_convex_hulls:
             warnings.append(
@@ -227,16 +229,39 @@ def export_custom_sample(
             shutil.copyfile(src_file, dst_file)
 
         if profile.include_quality_report:
-            for qr_name in ("quality_report.json", "CHANGELOG.md"):
+            for qr_name in ("quality_report.json", "QUALITY_REPORT.md", "QUALITY_REPORT.html", "CHANGELOG.md"):
                 src_qr = raw_dir / qr_name
                 if src_qr.is_file():
                     shutil.copyfile(src_qr, slice_dir / qr_name)
+            if not (slice_dir / "QUALITY_REPORT.md").is_file() or not (slice_dir / "QUALITY_REPORT.html").is_file():
+                render_quality_report_docs(qr, slice_dir, previews=dict(sliced_exports.previews))
 
         if profile.include_schemas:
             export_all_schemas(slice_dir / "schemas")
 
+        sliced_metadata = manifest.metadata
+        if profile.coordinate_system != manifest.metadata.coordinate_system:
+            _convert_slice_coordinate_system(slice_dir, manifest.metadata.coordinate_system, profile.coordinate_system)
+            sliced_metadata = manifest.metadata.model_copy(
+                update={"coordinate_system": profile.coordinate_system}
+            )
+            # 坐标转换后刷新已切片文件的字节数与 SHA-256
+            refreshed: list[FileEntry] = []
+            for entry in selected_entries:
+                p = slice_dir / entry.path
+                refreshed.append(
+                    FileEntry(
+                        path=entry.path,
+                        size_bytes=p.stat().st_size,
+                        sha256=compute_sha256_file(p),
+                        role=entry.role,
+                    )
+                )
+            selected_entries = refreshed
+
         sliced_manifest = manifest.model_copy(
             update={
+                "metadata": sliced_metadata,
                 "exports": sliced_exports,
                 "files": selected_entries,
                 "total_size_bytes": sum(e.size_bytes for e in selected_entries),
@@ -325,3 +350,30 @@ def export_custom_sample(
         doc_gate_passed=True,
         warnings=warnings,
     )
+
+
+def _convert_slice_coordinate_system(slice_dir: Path, src_up: str, dst_up: str) -> None:
+    """按客户 Profile 要求在切片副本上执行 Z-up ↔ Y-up 坐标转换（不修改仓内原始快照）。"""
+    if src_up == dst_up:
+        return
+    import math
+    import trimesh
+    from pxr import Usd, UsdGeom
+
+    angle = -math.pi / 2.0 if (src_up == "Z-up" and dst_up == "Y-up") else math.pi / 2.0
+    rot = trimesh.transformations.rotation_matrix(angle, [1.0, 0.0, 0.0])
+
+    for obj_path in sorted(slice_dir.rglob("*.obj")):
+        mesh = trimesh.load(obj_path, process=False)
+        mesh.apply_transform(rot)
+        mesh.export(obj_path)
+
+    for usd_path in sorted(slice_dir.rglob("*.usd*")):
+        if usd_path.suffix.lower() not in {".usda", ".usdc", ".usd"}:
+            continue
+        stage = Usd.Stage.Open(str(usd_path))
+        if stage is not None:
+            UsdGeom.SetStageUpAxis(
+                stage, UsdGeom.Tokens.y if dst_up == "Y-up" else UsdGeom.Tokens.z
+            )
+            stage.GetRootLayer().Save()

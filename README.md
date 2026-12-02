@@ -1,79 +1,198 @@
-# Sim2Real (SimDeliver)
+**SimDeliver (`sim2real`)** 为“物理原生”的具身智能 3D 数据标准化与版本交付自动化引擎。它能**像仿真专家一样清洗与实测原始 3D 粗模**，保留凹腔几何细节与铰链关节运动学特性，并通过完整的 Python 无头控制执行**从粗模接入、多格式物理化到客户定制切片的全链路工作流**。从移动端/扫描仪粗模治理到多物体 Real2Sim 语义场景组装，助您构建工业级具身数据产线——无手工返工，无坏包漏网。
 
-面向具身智能（Embodied AI / Real2Sim）后道工程的 **3D 数据标准化交付管线、自动数据质量报告引擎与版本化数据入库管理系统**。
+专为**企业级具身数据生产与交付**而构建，SimDeliver 具备以下特性：
 
----
-
-## 系统双引擎总体架构图
-
-```mermaid
-flowchart TD
-    subgraph Upstream["上游粗模输入源 (免前道重建)"]
-        U1["合成缺陷测试粗模 / 开源扫描模型 (.glb/.obj/.ply/assembly.yaml)"]
-        U2["iPhone Scaniverse / Polycam 直出模型 (sample_data/iphone_scans/)"]
-    end
-
-    subgraph EngineA["引擎一：标准化 3D 后道生产、门禁与自动报告管线"]
-        S1["Step 1 (ingest/): 粗模接入与初筛\n单位尺度嗅探 / 贴图断链检查 / 清洗前拓扑画像"]
-        S2["Step 2 (blender_ops/ + scripts/bpy_worker.py): 无头 Blender 标准化\nY-up→Z-up / 底部归零 / 清碎块减面 / 贴图固化 / 4视角渲染"]
-        S3["Step 3 (sim_export/): Sim-Ready 物理化与多格式导出\nCoACD 凹面凸分解 + 质量惯量 + 关节绑定 + OpenUSD / URDF / MJCF"]
-        S4["Step 4 (doctor/ + qa_gate/): 诊断修复与三重门禁\nGate A 几何碰撞 + Pixar usdchecker + Gate B MuJoCo 500步冒烟/Rerun录制 + Gate C 文档反查"]
-        S5["Step 5 (reporting/ + schemas/): 契约与质量报告引擎\nManifest + Draft 2020-12 JSON Schema + 五维质量报告 (JSON/MD/HTML)"]
-        S1 --> S2 --> S3 --> S4 --> S5
-    end
-
-    U1 --> S1
-    U2 --> S1
-
-    S4 -.->|"Compatibility Doctor 自动修复"| S4
-
-    subgraph EngineB["引擎二：数据版本控制、Sample 库与入库管理系统"]
-        W1["warehouse/: PostgreSQL 16 (JSONB + GIN) & MinIO(S3)/CAS 对象存储\nSemVer 并发事务入库 / 血缘指纹 / Version Diff / 生命周期状态机"]
-        W2["packager/: 确定性 .tar.gz 打包与客户 Profile 切片器\n按 isaac_usd / mujoco_xml / sapien_urdf 裁剪并绑定 DELIVERY_README.md"]
-        W3["registry_app/ + daemon.py: 自动常驻全栈三维工作台 (Web & CLI 双栖互通)\n总览驾驶舱 / 在线上传生产 / 批量与场景组装 / 3D检视与五维报告 / 版本Diff / Sample切片台账"]
-        W1 --> W2 --> W3
-    end
-
-    S5 -->|"PASS 事务准入注册"| W1
-    W3 -.->|"在线触发引擎一全链路任务"| S1
-```
+- **🧑‍💻 全栈三维工作台：** 内置后台自动常驻的 SimDeliver Studio（集成 `<model-viewer>` WebGL 3D 交互检视、四视角渲染对比与七步可视化产线），与终端 CLI 100% 双向实时互通。
+- **⚡ 高可靠数据后端：** 基于 FastAPI 与 SQLAlchemy 2.0，集成 PostgreSQL 16（原生 `JSONB` + GIN 索引）、Alembic 与 MinIO（S3 兼容）/ CAS 内容寻址去重存储——专为多 Worker 并发准入设计。
+- **🔩 容器化无头架构：** 无头 Blender 4.2 LTS、MuJoCo 物理引擎、PostgreSQL 16 与 MinIO 解耦部署在标准容器中，兼容 macOS Apple Silicon 本地开发与 Linux 集群批处理。
+- **🎯 物理原生资产标准化：** 自动完成 `Y-up → Z-up` 规整、底面裁切归零、`CoACD` 凹面凸分解与铰链/滑轨关节绑定，一次导出 `OpenUSD (.usda/.usdc)`、`URDF` 与 `MuJoCo MJCF` 三大仿真格式。
+- **🚀 三重门禁与定制切片引擎：** 集成 Pixar `usdchecker`、500 步 `MuJoCo` 无头重力沉降冒烟与文档 SHA256 双盲反查，自动产出五维《数据质量报告》并支持按客户规格秒级切包与台账溯源。
 
 ---
 
-## 核心能力双引擎
+工作台现已默认内置 `simdeliver.daemon` 自动保活守护机制：执行任意 `simdeliver` 命令会自动确保 `http://127.0.0.1:8000` 可视化工作台在线，未启动容器时自动平滑回退至本地持久化 SQLite 与本地 CAS 仓；传入 `--no-auto-web` 或设置 `SIMDELIVER_AUTO_WEB=0` 可切换为纯静默批处理模式。详见 [系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)。
 
-1. **引擎一（标准化生产、门禁与自动报告管线）**：上游粗模（含 iPhone 实拍导出 `.glb/.obj` 与可动家具 `assembly.yaml`）接入 → Blender `bpy` 无头清洗与 4 视角出图 → `CoACD` 凹面凸分解 + 关节绑定 + `OpenUSD / URDF / MJCF` 导出 → `Compatibility Doctor` 诊断与 `MuJoCo` 物理冒烟门禁 → **自动生成 `Manifest`、`JSON Schema` 与五维《数据质量报告》（JSON / Markdown / HTML）**。
-2. **引擎二（版本化数据入库与 Sample 交付管理系统）**：基于 **PostgreSQL 16（原生 `JSONB` + GIN 索引）+ SQLAlchemy 2.0 / Alembic + CAS 内容寻址对象存储（兼容本地仓与 MinIO/S3）**，支持多 Worker 并发准入、SemVer 版本演进（`v1.0.0 → v1.1.0`）、跨版本指标/哈希 `Version Diff`、资产状态机、配套交付文档自动绑定、客户定制 Sample 一键切片及客户交付溯源台账。
+<h2 id="快速开始">🚀 快速开始</h2>
 
----
+#### 📋 前置条件
 
-## 快速开始
+开始前请确保系统满足以下任一运行模式：
 
-### 1. 打开浏览器即用（后台自动常驻前端 + CLI 双向实时互通）
+1. **容器生产模式（推荐）**：已安装 **Docker** 和 **Docker Compose v2**
+2. **本地开发模式**：已安装 **Python 3.11+** 与 **Blender 4.2 LTS**（用于本地无头网格清洗与渲染）
 
-本工程内置后台守护进程管理器（`simdeliver.daemon`）与工作区自启动任务（`.vscode/tasks.json`）：
-- **直接访问网址**：打开浏览器输入 **`http://127.0.0.1:8000`** 即可进入 **SimDeliver Studio 全栈三维工作台**（无需手动前台阻塞执行 `serve`）。
-- **前端与 CLI 完全对等互通**：Web 界面可执行粗模拖拽上传、全链路生产（`run`）、基线嗅探（`ingest`）、跨平台修复（`doctor`）、批量良率（`batch-run`）、多物体场景组装（`assemble-scene`）、三维 GLB 交互检视、版本演进 Diff 与 Sample 切片；在终端执行任意 `simdeliver` CLI 命令也会自动保活后台前端并实时同步同一数据库（PostgreSQL 16 优先，离线自动平滑回退本地持久化 SQLite）。
+#### ⚙️ 安装步骤
+
+##### 1. 克隆仓库与配置环境
 
 ```bash
+# 克隆仓库
+git clone https://github.com/Mephisto1056/sim2real.git
 cd sim2real
-source .venv/bin/activate
 
-# （可选）查看后台 Web 服务状态 / 手动启停 / 安装 macOS 登录开机自启
-simdeliver status
-simdeliver up --open
-# simdeliver service install   # 写入 macOS LaunchAgent，开机登录自动常驻
-
-# （推荐生产模式）一键启动完整容器栈（PostgreSQL 16 + MinIO + Registry Web 前端）
-colima start && docker compose up -d
-alembic upgrade head
+# （可选）自定义环境变量，未配置时自动采用内置工程默认值：
+# - DATABASE_URL（默认连接本地 5433 端口 PostgreSQL，离线自动回退 SQLite）
+# - STORAGE_URI（本地 CAS 目录或 s3:// 兼容 MinIO 对象存储路径）
+# - BLENDER_BIN（本地 Blender 可执行文件路径）
 ```
 
-### 2. CLI 与 Web 对等操作示例（双向实时同步）
+##### 2. 构建并启动服务
 
 ```bash
-# 方式一：直接在浏览器打开 http://127.0.0.1:8000 拖拽模型并点击「启动全链路生产与质检」
-# 方式二：在终端使用 CLI 运行全链路生产并入库（完成后刷新或等待前端自动同步即可直接 3D 检视）
+# 方式 A：Docker Compose 一键启动完整生产栈（PostgreSQL 16 + MinIO + 无头 Registry 工作台）
+docker compose up -d --build
+docker compose logs -f registry
+
+# 方式 B：本地虚拟环境安装并拉起常驻全栈三维工作台
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+simdeliver up --open
+```
+
+> **注意**：请确保使用 Docker Compose v2（可通过 `docker compose version` 检查）。在 macOS 上若使用 Colima，请先执行 `colima start` 再启动容器栈。
+
+#### 🎉 开始使用！
+
+所有服务运行正常后，打开浏览器访问 **`http://127.0.0.1:8000`** 即可进入 SimDeliver Studio 开始生产与检视！🚀✨\
+_详细配置、CLI 批处理命令与运维选项请参阅[部署指南](#部署指南)_
+
+> **📘 重要提示：** 建议先花 5 分钟浏览 [流程与设计思路（精简版）](./docs/04_架构与流程思路精简版.md) 与 [系统架构设计文档](./docs/02_系统架构与实施设计文档.md) —— **快速掌握“生产质检 + 版本切片”双引擎闭环逻辑**，解锁多进程良率统计与语义场景组装等高级能力。
+
+---
+
+<h2 id="为什么选择simdeliver">❓ 为什么选择 SimDeliver？</h2>
+
+### 🚀 超越格式转换：物理实测门禁与可溯源交付的力量
+
+传统 3D 脚本工具仅停留在表层的网格格式互转，导出的资产放进仿真器往往面临**杯口被凸包封死、毫米当成米、贴图大小写断链、穿地弹飞爆炸**等工程灾难。SimDeliver 通过**物理原生标准化管线 + 内容寻址版本仓库**双引擎协同，打通从原始粗模到客户仿真训练环境的最后一公里：
+
+### ⚙️ 高级工程与质检能力
+
+- **🩺 自愈式兼容诊断（Compatibility Doctor）**  
+  自动侦测并修复 `macOS → Linux` 贴图路径大小写失配、外部断链、零质量及非正定惯量张量，杜绝跨平台交付报错
+- **🛡️ MuJoCo 500 步真机物理冒烟**  
+  拒绝“只看静态文件”，入库前在无头沙箱执行重力沉降与关节驱动行程实测，拦截穿地、速度发散爆炸与假关节卡死
+- **📐 CoACD 凹腔保留与可动关节组装**  
+  针对马克杯、收纳盒与带门抽屉柜执行自适应凹面凸分解及铰链/滑轨绑定，兼顾机械臂抓取保真度与碰撞计算帧率
+- **📦 CAS 内容寻址去重与 SemVer 演进**  
+  采用 SHA256 内容寻址存储，升级碰撞体或物理参数时高分贴图零重复占盘，支持任意两个版本间指标与文件级 `Version Diff`
+- **🏭 多进程批处理与 FPY 良率报表**  
+  支持整批资产多 Worker 隔离并发与断点续跑，自动汇总一次通过率（FPY）与不良原因帕累托（Pareto）统计报告
+- **🧩 多物体语义场景组装（Scene-Level Real2Sim）**  
+  通过声明式 `scene.yaml` 引用仓内定版资产（`asset_id@semver`），一键拼装带语义标签与可操作属性的桌面/房间级 USD 与 MJCF 场景
+
+---
+
+<h2 id="核心超能力">⚡️ 核心超能力</h2>
+
+### 🔥 **引擎一：标准化 3D 后道生产、门禁与自动报告管线**
+
+> **有毛病的粗模拦在门外，过关的资产一次跑通三大仿真器**  
+> 用 Blender 规整几何，用 CoACD 刻画碰撞，用 MuJoCo 实测物理——全自动闭环，零人工盯盘。
+
+- **🔎 上游粗模基线嗅探（`ingest/`）**  
+  支持 `.glb / .obj / .ply / .fbx` 及分体关节配置 `assembly.yaml` 接入，自动识别毫米/厘米尺度异常、轴向偏差与贴图断链，冻结清洗前拓扑画像
+- **🎨 无头 Blender 4.2 标准化与出图（`blender_ops/`）**  
+  子进程隔离调用 `bpy_worker.py`，执行 `Y-up → Z-up` 旋转、桌面残片裁切与底部 `Z=0` 归零、离散噪点剥离、贴图相对路径固化，并自动渲染 4 视角高清目录预览图
+- **⚙️ 多格式物理化导出（`sim_export/`）**  
+  自动估算品类合理质量与正定惯量，绑定 `UsdShade` / `UsdPhysics` 材质与关节限位，同步导出 `OpenUSD (.usda/.usdc)`、`URDF` 与 `MuJoCo MJCF (scene.xml)`
+- **🚧 三重准入门禁（`doctor/` + `qa_gate/`）**
+  - **Gate A（几何与 OpenUSD 合规）**：面数预算、零退化面、凹腔保真度及 Pixar 原生 `usdchecker` 权威校验
+  - **Gate B（MuJoCo 无头物理冒烟）**：500 步重力沉降峰值速度与穿地极值检测、关节目标行程跟踪验证，可选录制 `Rerun.io` 运动轨迹（`.rrd`）
+  - **Gate C（契约与文档双盲反查）**：Draft 2020-12 `JSON Schema` 校验，反向解析 `DELIVERY_README.md` 核对文件大小与 SHA256 与实物 100% 吻合
+- **📊 五维数据质量报告引擎（`reporting/`）**
+  - 每次运行自动产出 `manifest.json`、机器可读 `quality_report.json` 与可视化 `QUALITY_REPORT.md / .html`
+  - 涵盖**几何拓扑、跨平台兼容、碰撞保真、物理冒烟、文档一致性**五大维度 18 项量化指标与 `S / A / B / REJECT` 综合评级
+
+### 🗄️ 引擎二：版本化数据仓库、Sample 切片与全栈三维工作台
+
+> **告别网盘发包，告别重复占盘与版本失联**  
+> 库里存最全的不可变快照，对外按客户仿真器规格秒级切出专属压缩包，每次交付全程留痕可溯源。
+
+**SimDeliver** 采用工业级 **「PostgreSQL 16 原生 `JSONB` 元数据仓 + CAS / MinIO 对象存储」** 分离架构。每件通过门禁的资产以语义化版本号（`v1.0.0 → v1.1.0`）原子入库并记录完整数据血缘（原始扫描哈希、父版本、管线配置指纹）；面对使用不同仿真栈的下游团队或客户，无需回头重跑模型，直接基于预置 Profile（`isaac_usd` / `mujoco_xml` / `sapien_urdf`）在数秒内切出确定性 `.tar.gz` 专属交付包并自动记入交付溯源台账。
+
+---
+
+<h2 id="系统架构">🧠 系统架构</h2>
+
+SimDeliver 的管道设计遵循**物理实测优先**、**内容寻址不可变（CAS）**和**生产质检与定制交付解耦**原则。
+
+### 🔍 选品检索与客户定制切片流程
+
+多维 `JSONB` 检索 → CAS/MinIO 快照物化 → 按客户 Profile 裁剪打包与交付台账留痕：
+![选品检索与定制切片架构](./assets/delivery_slicing.png)
+
+### 📤 粗模接入、无头物理化与版本入库流程
+
+原始扫描粗模接入 → 无头 Blender 清洗与 `CoACD` 物理化 → 三重门禁检验与 CAS 去重入库：
+![粗模接入与版本入库架构](./assets/ingest_pipeline.png)
+
+### 🔄 工作流执行（全链路质检与自愈编排）
+
+**事件驱动**的**多阶段门禁与自愈诊断**执行流程：
+
+1. **触发与基线画像**
+   - Web Studio 或 CLI 提交原始扫描粗模（或分体关节配置 `assembly.yaml`）与产线参数
+   - `Ingest` 嗅探器执行单位尺度识别、关联贴图大小写预检并冻结清洗前拓扑基线
+2. **无头几何清洗与物理化编排**
+   - 隔离调起无头 `Blender 4.2` 子进程完成 `Z-up` 规整、底面裁切归零与 4 视角渲染出图
+   - 执行 `CoACD` 凹面凸分解与惯量正定化计算，同步生成 `OpenUSD / URDF / MJCF` 多格式产物
+3. **自愈诊断与仿真沙箱实测**
+   - `Compatibility Doctor` 扫描跨平台大小写路径断链与非正定惯量并执行自动修复
+   - `QA Gate` 联合 Pixar `usdchecker`、无头 `MuJoCo`（500 步沉降 + 关节驱动）与 `Gate C` 文档哈希反查执行闭环验收
+4. **可观测性与原子准入**
+   - 作业阶段进度、三维模型预览与五维《数据质量报告》实时同步至 Web Studio
+   - 过检资产经 SHA256 内容寻址去重后写入 `CAS / MinIO`，并通过 `PostgreSQL` 事务原子注册新版本
+     ![工作流执行架构](./assets/workflow_execution.png)
+
+---
+
+<h2 id="技术栈">🧰 技术栈</h2>
+
+**前端与三维交互可视化**：
+`HTML5 / Vanilla JS`, `CSS Design Tokens`, `<model-viewer> (WebGL 3D)`, `Rerun.io (.rrd 轨迹回放)`, `Jinja2`
+
+**后端与数据基础设施**：
+`FastAPI`, `SQLAlchemy 2.0`, `Alembic`, `PostgreSQL 16 (JSONB + GIN)`, `MinIO (S3)`, `SQLite (本地回退)`, `Docker Compose`
+
+**3D 几何与物理仿真引擎**：
+
+- 几何清洗与凸分解：`Headless Blender 4.2 LTS (bpy)`, `Trimesh`, `CoACD`, `Pillow`
+- 物理仿真与契约校验：`MuJoCo 3.1+`, `OpenUSD (pxr / usdchecker)`, `Pydantic V2`, `JSON Schema (Draft 2020-12)`
+
+---
+
+<h2 id="部署指南">⚙️ 部署指南</h2>
+
+#### 🔄 双模式存储与平滑回退说明
+
+- **容器生产模式**：默认编排 `simdeliver-postgres`（宿主机映射端口 `5433`）、`simdeliver-minio`（API `9000` / 控制台 `9001`）与 `simdeliver-registry`（Web 工作台 `8000`），元数据采用 PostgreSQL 16 原生 `JSONB` + GIN 索引查询，二进制资产支持本地共享卷或 `S3_ENDPOINT_URL` 对接 MinIO。
+- **本地开发常驻模式**：未启动 Docker 时，宿主机 CLI 与后台守护进程自动回退至 `warehouse_store/warehouse.db`（持久化 SQLite）与 `warehouse_store/blobs/`（本地 CAS 对象池），两者共享同一套 ORM 与业务契约。
+- 验证迁移或清空测试数据前，请勿随意执行 `docker compose down -v`，以免误删 `simdeliver_pgdata` 与 `simdeliver_miniodata` 持久化卷。
+
+#### 📋 前提条件
+
+1. 容器部署：已安装 **Docker** 和 **Docker Compose v2**
+2. 本地宿主机开发：已安装 **Python 3.11+** 及 **Blender 4.2+**（默认路径 `/Applications/Blender.app/Contents/MacOS/Blender` 或通过 `BLENDER_BIN` 指定）
+
+#### ⚙️ 安装步骤
+
+##### 1. 容器化全栈部署（推荐生产与 Linux 环境）
+
+```bash
+git clone https://github.com/Mephisto1056/sim2real.git
+cd sim2real
+docker compose up -d --build
+docker compose logs -f registry  # 查看无头工作台启动日志
+```
+
+##### 2. 本地 CLI 与 Web 对等实操示例
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+# 执行全链路生产质检并自动发布入库（同步刷新至 http://127.0.0.1:8000 工作台）
 simdeliver run \
   --input sample_data/synthetic_upstream/mug_raw.glb \
   --output-dir deliveries/mug_v1 \
@@ -83,23 +202,96 @@ simdeliver run \
   --ingest \
   --auto-publish
 
-# 通过 CLI 切出客户定制 Sample .tar.gz 并写入交付台账（同步展示在 Web「Sample 切片与台账」视图）
+# 按客户仿真器规格切出定制 Sample .tar.gz 并写入交付溯源台账
 simdeliver export-sample \
   --asset-id mug_raw \
   --semver 1.0.0 \
   --profile isaac_usd \
-  --client-name "Demo Client"
+  --client-name "Demo Robotics Lab"
 ```
 
-### 4. 运行自动化测试
+> **注意**：在终端执行任意 `simdeliver` 子命令时，默认会自动检测并拉起后台 Web 工作台；在 CI 或纯无头批处理脚本中可附加 `--no-auto-web` 参数关闭该行为。
+
+#### 🔧 故障排除指南
+
+若容器服务或后台工作台出现异常：
 
 ```bash
-pytest
+# 查看后台守护进程状态、PID 与当前生效的数据库连接：
+simdeliver status
+simdeliver logs --lines 100
+
+# 容器模式下排查具体组件日志：
+docker compose logs postgres minio registry
 ```
 
----
+针对外部坏包或环境问题的常用诊断修复方案：
 
-## 文档导航
+```bash
+# 对已有资产包执行跨平台路径大小写与惯量张量自动修复：
+simdeliver doctor --package-dir deliveries/mug_v1 --fix
 
-1. **[系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)**（含五维质量报告规范、ER 数据库模型、CAS 版本控制设计与开发路线图）
-2. **[流程与设计思路（汇报简版）](./docs/04_架构与流程思路精简版.md)**（大白话梳理前因后果、流程图与四个核心做法）
+# 独立校验资产包 JSON Schema 契约与 Gate C 文档 SHA256 一致性：
+simdeliver validate --package-dir deliveries/mug_v1
+
+# 运行完整单元测试与坏包拦截回归集（Bad Case Suite）：
+pytest -v
+```
+
+#### 🛠️ 服务管理命令
+
+**按需选择容器栈或本地守护进程操作：**
+
+| **场景** | **命令** | **效果** |
+| --- | --- | --- |
+| **查看工作台状态** | `simdeliver status` | 显示后台 Web 守护进程健康度与数据库地址 |
+| **启动/打开工作台** | `simdeliver up --open` | 确保后台 Web 服务在线并自动在浏览器打开 |
+| **停止本地守护进程** | `simdeliver down` | 优雅停止本地后台常驻 Web 进程 |
+| **开机登录自启（macOS）** | `simdeliver service install` | 写入 `LaunchAgent`，登录系统后自动后台常驻 |
+| **批量并发生产与良率统计** | `simdeliver batch-run --input-dir <dir> --workers 4 --resume` | 多进程隔离批处理并生成 `BATCH_YIELD_REPORT.md` |
+| **多物体语义场景组装** | `simdeliver assemble-scene --scene-config <scene.yaml>` | 从仓内定版资产组装桌面/房间级 USD 与 MJCF 场景 |
+| **容器栈停止 / 重启** | `docker compose stop` / `docker compose start` | 停止或恢复容器运行并完整保留卷内数据 |
+| **代码更新后重建容器** | `docker compose up -d --build` | 重新构建无头 Blender + Registry 镜像并滚动更新 |
+| **彻底清理容器数据卷** | `docker compose down -v` | ⚠️ 销毁容器并永久清空 PostgreSQL 与 MinIO 数据卷 |
+
+#### ⚠️ 重要提示
+
+1. **数据库结构迁移**：首次直接连接外部全新 PostgreSQL 实例时，可执行迁移脚本初始化表结构与 `JSONB` GIN 索引：
+
+   ```bash
+   alembic upgrade head
+   ```
+
+2. **修改 Pydantic 数据契约后**，请同步更新导出的标准 Schema 文件以通过 CI 校验：
+
+   ```bash
+   simdeliver export-schemas --output-dir schemas
+   ```
+
+3. **验证本地无头 Blender 路径**：
+
+   ```bash
+   ${BLENDER_BIN:-/Applications/Blender.app/Contents/MacOS/Blender} --version
+   ```
+
+4. **接入真实手机扫描模型**时：
+   - 使用 iPhone **Scaniverse / Polycam** 导出 `.glb` 或 `.obj` 放入 `sample_data/iphone_scans/`
+   - 若扫描件底部粘连桌面残片，可在 Web 工作台勾选或 CLI 传入底面平面自动裁切参数，确保质心与碰撞包络精准
+
+#### 🔑 关键细节
+
+- `docker compose down` **`-v` 标志警告**：永久删除 PostgreSQL 元数据、交付台账与 MinIO 对象池中的所有资产快照。
+- **修改 `Dockerfile` 或后端代码后**：容器部署请务必携带 `--build` 重新构建镜像。
+- **监控与文档导航**：
+  - [系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)（五维质量报告规范、ER 模型、CAS 版本控制与架构演进细节）
+  - [流程与设计思路（精简版）](./docs/04_架构与流程思路精简版.md)（核心业务痛点、七步工作台操作流与四大工程权衡）
+
+> 🧪 **技术说明**：支持 Docker 全容器化无头部署与 macOS / Linux 原生虚拟环境双栖运行，内置 GitHub Actions Linux CI 自动执行 Schema 一致性、全套 `pytest` 与容器构建验证。
+
+#### 🎉 开始使用！
+
+所有服务就绪后，立即使用 SimDeliver 构建高可靠具身 3D 资产交付流水线！🚀✨
+
+#### ▶️ 未来演进选项
+
+后续路线已预留接口扩展支持：`Ray` 多机 K8s/GPU 分布式无头批处理、`PostgreSQL + pgvector` 多模态以图搜 3D 选品、`lakeFS` TB 级数据湖零拷贝分支管理，以及 `Hugging Face LeRobot` 端到端策略训练数据集切片。

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 815" width="960" height="815" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M 0 1.5 L 9.5 5 L 0 8.5 z" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="815" rx="10" fill="#FFFFFF"/>
+  <rect x="295" y="16" width="210" height="40" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="400.0" y="41.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Web 工作台 / CLI</text>
+  <rect x="165" y="88" width="470" height="84" rx="8" fill="#E8F6FD" stroke="#38BDF8" stroke-width="1.6"/>
+  <text x="181" y="110" text-anchor="start" fill="#1E293B" font-size="13.5" font-weight="700">上游原始粗模输入 (Upstream_Input)</text>
+  <rect x="190" y="116" width="420" height="46" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="400.0" y="136.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">原始扫描粗模 / 可动家具部件配置</text>
+  <text x="400.0" y="154.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">.glb / .obj / .ply / .fbx / assembly.yaml</text>
+  <rect x="125" y="204" width="550" height="88" rx="8" fill="#F4F8D3" stroke="#A3B828" stroke-width="1.6"/>
+  <text x="141" y="226" text-anchor="start" fill="#1E293B" font-size="13.5" font-weight="700">接入嗅探与基线预检 (Ingest_Precheck)</text>
+  <rect x="145" y="234" width="245" height="44" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="267.5" y="261.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">单位尺度与坐标轴向嗅探</text>
+  <rect x="410" y="234" width="245" height="44" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="532.5" y="261.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">关联贴图断链与大小写预检</text>
+  <rect x="32" y="326" width="728" height="322" rx="8" fill="#FFF1C2" stroke="#F59E0B" stroke-width="1.6"/>
+  <text x="48" y="348" text-anchor="start" fill="#1E293B" font-size="13.5" font-weight="700">异步生产管线 (Production_Pipeline)</text>
+  <rect x="58" y="362" width="454" height="50" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="285.0" y="384.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Step 2: 无头 Blender 4.2 几何材质标准化</text>
+  <text x="285.0" y="402.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Y-up 转 Z-up / 底面裁切归零 / 碎块剥离 / 四视角渲染</text>
+  <rect x="58" y="434" width="454" height="50" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="285.0" y="456.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Step 3: CoACD 凹面凸分解与多格式物理化</text>
+  <text x="285.0" y="474.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">正定惯量估算 + 关节绑定 + OpenUSD / URDF / MJCF</text>
+  <rect x="58" y="506" width="454" height="50" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="285.0" y="528.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Step 4: Compatibility Doctor &amp; 三重准入门禁</text>
+  <text x="285.0" y="546.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">Pixar usdchecker + MuJoCo 500步沉降冒烟 + Gate C</text>
+  <rect x="58" y="578" width="454" height="48" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="285.0" y="599.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Step 5: Manifest 契约与五维数据质量报告引擎</text>
+  <text x="285.0" y="617.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">自动生成 JSON / Markdown / HTML 报告与 S-B 评级</text>
+  <path d="M 558.0,460.5 L 558.0,519.5 A 84.0,8.5 0 0,0 726.0,519.5 L 726.0,460.5 Z" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <ellipse cx="642" cy="460.5" rx="84.0" ry="8.5" fill="#F6F6FF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="642" y="491" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">多进程作业状态池</text>
+  <text x="642" y="507" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">实时阶段与良率统计</text>
+  <rect x="792" y="466" width="146" height="48" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="865.0" y="487.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Web 工作台看板</text>
+  <text x="865.0" y="505.0" text-anchor="middle" fill="#475569" font-size="12" font-weight="500">实时观测与检视</text>
+  <rect x="32" y="692" width="728" height="108" rx="8" fill="#E3F2D3" stroke="#7CB342" stroke-width="1.6"/>
+  <text x="48" y="714" text-anchor="start" fill="#1E293B" font-size="13.5" font-weight="700">存储层 (Storage)</text>
+  <path d="M 88.0,733.5 L 88.0,778.5 A 67.0,8.5 0 0,0 222.0,778.5 L 222.0,733.5 Z" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <ellipse cx="155" cy="733.5" rx="67.0" ry="8.5" fill="#F6F6FF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="155" y="757" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">PostgreSQL 16</text>
+  <text x="155" y="773" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">SemVer + 血缘</text>
+  <path d="M 258.0,733.5 L 258.0,778.5 A 67.0,8.5 0 0,0 392.0,778.5 L 392.0,733.5 Z" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <ellipse cx="325" cy="733.5" rx="67.0" ry="8.5" fill="#F6F6FF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="325" y="757" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">CAS 对象池</text>
+  <text x="325" y="773" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">SHA256 块去重</text>
+  <path d="M 428.0,733.5 L 428.0,778.5 A 67.0,8.5 0 0,0 562.0,778.5 L 562.0,733.5 Z" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <ellipse cx="495" cy="733.5" rx="67.0" ry="8.5" fill="#F6F6FF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="495" y="757" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">MinIO (S3)</text>
+  <text x="495" y="773" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">不可变版本快照</text>
+  <path d="M 599.0,733.5 L 599.0,778.5 A 67.0,8.5 0 0,0 733.0,778.5 L 733.0,733.5 Z" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <ellipse cx="666" cy="733.5" rx="67.0" ry="8.5" fill="#F6F6FF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="666" y="757" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">Deliveries 仓</text>
+  <text x="666" y="773" text-anchor="middle" fill="#475569" font-size="11.5" font-weight="500">报告与四视角图</text>
+  <path d="M 400,56 L 400,86" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="427.6" y="61.5" width="64.8" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="460.0" y="76.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">提交任务</text>
+  <path d="M 400,172 L 400,202" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="427.4" y="176.5" width="89.2" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="472.0" y="191.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">接入原始资产</text>
+  <path d="M 450,278 L 450,360" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="405.4" y="298.5" width="89.2" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="450.0" y="313.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">冻结拓扑基线</text>
+  <path d="M 285,412 L 285,432" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 285,484 L 285,504" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 285,556 L 285,576" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M 512,387 L 642,387 L 642,450" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="540.4" y="376.5" width="89.2" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="585.0" y="391.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">上报执行进度</text>
+  <path d="M 726,480 L 790,480" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="726.6" y="445.5" width="64.8" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="759.0" y="460.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">实时同步</text>
+  <path d="M 792,502 L 728,502" fill="none" stroke="#334155" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+  <path d="M 205,626 L 205,723" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="160.4" y="657.5" width="89.2" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="205.0" y="672.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">原子注册版本</text>
+  <path d="M 335,626 L 335,723" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="290.4" y="657.5" width="89.2" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="335.0" y="672.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">哈希去重入池</text>
+  <path d="M 465,626 L 465,640 L 495,640 L 495,723" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="448.8" y="657.5" width="92.4" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="495.0" y="672.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">同步 S3 快照</text>
+  <path d="M 512,602 L 666,602 L 666,723" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="615.3" y="657.5" width="101.4" height="21" rx="4" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="666.0" y="672.5" text-anchor="middle" fill="#334155" font-size="12" font-weight="500">归档报告与预览</text>
+</svg>

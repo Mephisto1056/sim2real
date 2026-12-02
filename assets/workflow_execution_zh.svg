@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M 0 1.5 L 9.5 5 L 0 8.5 z" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="700" rx="10" fill="#FFFFFF"/>
+  <line x1="96" y1="64" x2="96" y2="636" stroke="#C4B5FD" stroke-width="1.5"/>
+  <line x1="288" y1="64" x2="288" y2="636" stroke="#C4B5FD" stroke-width="1.5"/>
+  <line x1="480" y1="64" x2="480" y2="636" stroke="#C4B5FD" stroke-width="1.5"/>
+  <line x1="672" y1="64" x2="672" y2="636" stroke="#C4B5FD" stroke-width="1.5"/>
+  <line x1="864" y1="64" x2="864" y2="636" stroke="#C4B5FD" stroke-width="1.5"/>
+  <rect x="14.0" y="22" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="96.0" y="48.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Web 工作台 / CLI</text>
+  <rect x="14.0" y="636" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="96.0" y="662.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Web 工作台 / CLI</text>
+  <rect x="206.0" y="22" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="288.0" y="48.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">管线编排引擎</text>
+  <rect x="206.0" y="636" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="288.0" y="662.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">管线编排引擎</text>
+  <rect x="398.0" y="22" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="480.0" y="48.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Blender &amp; CoACD</text>
+  <rect x="398.0" y="636" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="480.0" y="662.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">Blender &amp; CoACD</text>
+  <rect x="590.0" y="22" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="672.0" y="48.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">诊断与质检门禁</text>
+  <rect x="590.0" y="636" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="672.0" y="662.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">诊断与质检门禁</text>
+  <rect x="782.0" y="22" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="864.0" y="48.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">版本仓库 (PG+CAS)</text>
+  <rect x="782.0" y="636" width="164" height="42" rx="6" fill="#EFEFFF" stroke="#7E6BC4" stroke-width="1.5"/>
+  <text x="864.0" y="662.0" text-anchor="middle" fill="#1E293B" font-size="14" font-weight="600">版本仓库 (PG+CAS)</text>
+  <rect x="69.7" y="80" width="244.6" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="192.0" y="94" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">1. 提交原始 3D 扫描粗模与产线参数配置</text>
+  <line x1="96" y1="102" x2="285" y2="102" stroke="#1E293B" stroke-width="1.6" marker-end="url(#seq-arrow)"/>
+  <rect x="296.0" y="124" width="224.2" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="302.0" y="138" text-anchor="start" fill="#1E293B" font-size="12.5" font-weight="600">2. 嗅探尺度单位/轴向并冻结拓扑基线</text>
+  <path d="M 288,144 L 328,144 A 8,8 0 0,1 328,164 L 291,164" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <rect x="230.4" y="170" width="307.2" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="384.0" y="184" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">3. 调起无头 Blender 执行 Z-up 清洗与四视角渲染</text>
+  <line x1="288" y1="192" x2="477" y2="192" stroke="#1E293B" stroke-width="1.6" marker-end="url(#seq-arrow)"/>
+  <rect x="488.0" y="214" width="295.2" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="494.0" y="228" text-anchor="start" fill="#1E293B" font-size="12.5" font-weight="600">4. CoACD 凹面凸分解并导出 USD / URDF / MJCF</text>
+  <path d="M 480,234 L 520,234 A 8,8 0 0,1 520,254 L 483,254" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <rect x="263.1" y="260" width="241.8" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="384.0" y="274" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">5. 返回标准化网格、贴图与碰撞凸包产物</text>
+  <line x1="480" y1="282" x2="291" y2="282" stroke="#1E293B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+  <rect x="359.1" y="304" width="241.8" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="480.0" y="318" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">6. 触发跨平台兼容性诊断与三重物理门禁</text>
+  <line x1="288" y1="326" x2="669" y2="326" stroke="#1E293B" stroke-width="1.6" marker-end="url(#seq-arrow)"/>
+  <rect x="680.0" y="348" width="252.8" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="686.0" y="362" text-anchor="start" fill="#1E293B" font-size="12.5" font-weight="600">7. Doctor 自动修复路径大小写与正定惯量</text>
+  <path d="M 672,368 L 712,368 A 8,8 0 0,1 712,388 L 675,388" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <rect x="655.4" y="394" width="288.6" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="661.4" y="408" text-anchor="start" fill="#1E293B" font-size="12.5" font-weight="600">8. usdchecker + MuJoCo 500步冒烟 + Gate C</text>
+  <path d="M 672,414 L 712,414 A 8,8 0 0,1 712,434 L 675,434" fill="none" stroke="#1E293B" stroke-width="1.5" marker-end="url(#seq-arrow)"/>
+  <rect x="342.0" y="440" width="276.0" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="480.0" y="454" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">9. 返回五维数据质量报告 (PASS / S-A 评级)</text>
+  <line x1="672" y1="462" x2="291" y2="462" stroke="#1E293B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+  <rect x="425.8" y="484" width="300.4" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="576.0" y="498" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">10. 开启事务注册 SemVer 版本并执行 CAS 块去重</text>
+  <line x1="288" y1="506" x2="861" y2="506" stroke="#1E293B" stroke-width="1.6" marker-end="url(#seq-arrow)"/>
+  <rect x="424.4" y="528" width="303.2" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="576.0" y="542" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">11. 返回不可变 asset_id@semver 记录与血缘指纹</text>
+  <line x1="864" y1="550" x2="291" y2="550" stroke="#1E293B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+  <rect x="49.4" y="572" width="285.2" height="19" rx="3" fill="#FFFFFF" opacity="0.95"/>
+  <text x="192.0" y="586" text-anchor="middle" fill="#1E293B" font-size="12.5" font-weight="600">12. 实时同步三维模型预览、五维报告与完成状态</text>
+  <line x1="288" y1="594" x2="99" y2="594" stroke="#1E293B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+</svg>

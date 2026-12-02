@@ -1,4 +1,4 @@
-/* SimDeliver Studio — Unified Web & CLI Frontend Controller */
+/* SimDeliver Studio — Sequential Workflow & Native Web Platform Controller */
 
 const state = {
   currentView: "overview",
@@ -11,16 +11,76 @@ const state = {
   pollTimer: null,
   sceneObjects: [],
   currentDetail: null,
+  deferredToasts: [],
 };
 
+const WORKFLOW_ORDER = [
+  "studio",
+  "batch",
+  "warehouse",
+  "inspector",
+  "diff",
+  "scene",
+  "samples",
+];
+
 const VIEW_META = {
-  overview: ["总览驾驶舱 (Executive Overview)", "实时监控具身 3D 资产良率、版本仓存储指标与双引擎工具链就绪状态"],
-  studio: ["3D 后道生产中心 (Engine 1 Pipeline Studio)", "支持拖拽上传粗模或选择扫描件，在线运行 Blender 清洗、CoACD 凸分解、MuJoCo 门禁与入库"],
-  "batch-scene": ["批量产线与多物体语义场景组装", "并发执行数据集良率统计 (FPY) 与一键组装 OpenUSD / MuJoCo 语义桌面场景"],
-  warehouse: ["资产入库总仓 (PostgreSQL JSONB Warehouse)", "支持按分类、评级、关节、面数与凸包上限毫秒级检索不可变资产快照"],
-  inspector: ["三维交互检视与五维质量报告中心", "在线旋转 3D GLB 网格、查看四视角标准渲染图、核验五维得分与单文件 CAS 下载"],
-  diff: ["SemVer 版本演进树与跨版本 Diff", "管理资产版本状态流转 (VERIFIED → PUBLISHED → DEPRECATED) 并对比跨版本指标变化"],
-  samples: ["售前定制 Sample 切片与客户交付台账", "按客户仿真器规格 10 秒切出确定性 .tar.gz 交付包并自动记录溯源台账"],
+  overview: {
+    stepTag: "全局视图",
+    title: "总览看板",
+    subtitle: "查看仓库良率指标、工具链就绪状态与近期生产记录，或从左侧步骤 1 开始标准作业。",
+    nextView: "studio",
+    nextLabel: "进入步骤 1：接入生产",
+  },
+  studio: {
+    stepTag: "步骤 1 / 7",
+    title: "单品接入与生产",
+    subtitle: "上传或选用上游粗模，执行五步标准化清洗、物理仿真门禁校验与自动入库。",
+    nextView: "batch",
+    nextLabel: "下一步：批量产线入库",
+  },
+  batch: {
+    stepTag: "步骤 2 / 7",
+    title: "批量产线入库",
+    subtitle: "对上游模型目录执行多进程并发标准化、断点续跑与一次良率 (FPY) 统计。",
+    nextView: "warehouse",
+    nextLabel: "下一步：资产入库总仓",
+  },
+  warehouse: {
+    stepTag: "步骤 3 / 7",
+    title: "资产入库总仓",
+    subtitle: "按分类、质量评级、关节属性、面数与凸包上限检索不可变资产快照。",
+    nextView: "inspector",
+    nextLabel: "下一步：三维检视与质检",
+  },
+  inspector: {
+    stepTag: "步骤 4 / 7",
+    title: "三维检视与质检",
+    subtitle: "在线交互检视三维网格、核查四视角标准渲染图与五维质量报告，并下载随包单文件。",
+    nextView: "diff",
+    nextLabel: "下一步：版本评审与发布",
+  },
+  diff: {
+    stepTag: "步骤 5 / 7",
+    title: "版本评审与发布",
+    subtitle: "对比跨版本面数、凸包与质量分变化，管理版本状态机流转（晋升发布或废弃）。",
+    nextView: "scene",
+    nextLabel: "下一步：语义场景组装",
+  },
+  scene: {
+    stepTag: "步骤 6 / 7",
+    title: "语义场景组装",
+    subtitle: "选用仓内达标资产配置空间位姿与语义标签，一键导出 OpenUSD 与 MuJoCo 组合场景。",
+    nextView: "samples",
+    nextLabel: "下一步：定制切片与交付",
+  },
+  samples: {
+    stepTag: "步骤 7 / 7",
+    title: "定制切片与交付",
+    subtitle: "按客户目标仿真器规格切出确定性 .tar.gz 样包，自动完成 Gate C 核验并记入交付台账。",
+    nextView: "overview",
+    nextLabel: "返回全局总览看板",
+  },
 };
 
 function esc(val) {
@@ -33,17 +93,73 @@ function esc(val) {
     .replace(/'/g, "&#39;");
 }
 
+function announceStatus(message) {
+  if (typeof document.ariaNotify === "function") {
+    document.ariaNotify(message);
+    return;
+  }
+  const region = document.getElementById("sr-announcer");
+  if (region) {
+    region.textContent = "";
+    requestAnimationFrame(() => {
+      region.textContent = message;
+    });
+  }
+}
+
 function showToast(msg) {
+  const drawer = document.getElementById("job-drawer");
+  if (drawer && drawer.open) {
+    state.deferredToasts.push(msg);
+    return;
+  }
+
   const stack = document.getElementById("toast-stack");
+  if (!stack) return;
+
+  const priorFocus = document.activeElement;
   const el = document.createElement("div");
   el.className = "toast";
-  el.textContent = msg;
+
+  const textSpan = document.createElement("span");
+  textSpan.textContent = msg;
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "btn btn-secondary btn-sm";
+  closeBtn.textContent = "关闭";
+
+  const dismiss = (manual = false) => {
+    const hadFocus = el.contains(document.activeElement);
+    el.remove();
+    if (manual && hadFocus) {
+      const nextToastBtn = stack.querySelector(".toast button");
+      if (nextToastBtn) nextToastBtn.focus();
+      else if (priorFocus && typeof priorFocus.focus === "function") priorFocus.focus();
+    }
+  };
+
+  closeBtn.addEventListener("click", () => dismiss(true));
+  el.append(textSpan, closeBtn);
   stack.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  announceStatus(msg);
+
+  const scheduleAutoDismiss = () => {
+    setTimeout(() => {
+      if (!el.isConnected) return;
+      if (el.matches(":focus-within")) {
+        el.addEventListener("focusout", scheduleAutoDismiss, { once: true });
+        return;
+      }
+      dismiss(false);
+    }, 3600);
+  };
+  scheduleAutoDismiss();
 }
 
 function copyText(text) {
-  navigator.clipboard.writeText(text).then(() => showToast("已复制到剪贴板"));
+  if (!navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => showToast("命令已复制到剪贴板"));
 }
 
 function copyTextById(id) {
@@ -51,56 +167,171 @@ function copyTextById(id) {
   if (el) copyText(el.textContent.trim());
 }
 
-/* ==================== 导航切换 ==================== */
-document.querySelectorAll(".nav-item").forEach((btn) => {
-  btn.addEventListener("click", () => switchView(btn.dataset.view));
-});
-
-function switchView(name) {
+/* ==================== 顺序业务流视图切换 ==================== */
+function switchView(rawName, options = {}) {
+  const name = rawName === "batch-scene" ? "batch" : rawName;
+  if (!VIEW_META[name]) return;
   state.currentView = name;
-  document.querySelectorAll(".nav-item").forEach((b) =>
-    b.classList.toggle("active", b.dataset.view === name)
-  );
-  document.querySelectorAll(".view-pane").forEach((v) =>
-    v.classList.toggle("active", v.id === "view-" + name)
-  );
-  const meta = VIEW_META[name] || [name, ""];
-  document.getElementById("topbar-heading").textContent = meta[0];
-  document.getElementById("topbar-subtitle").textContent = meta[1];
+
+  document.querySelectorAll("[data-view]").forEach((btn) => {
+    if (btn.dataset.view === name) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
+  });
+
+  document.querySelectorAll(".view-pane").forEach((pane) => {
+    const isActive = pane.id === "view-" + name;
+    pane.classList.toggle("active", isActive);
+    pane.hidden = !isActive;
+  });
+
+  const meta = VIEW_META[name];
+  const stepTag = document.getElementById("topbar-step-tag");
+  const heading = document.getElementById("topbar-heading");
+  const subtitle = document.getElementById("topbar-subtitle");
+  const nextBtn = document.getElementById("btn-start-workflow");
+
+  if (stepTag) stepTag.textContent = meta.stepTag;
+  if (heading) heading.textContent = meta.title;
+  if (subtitle) subtitle.textContent = meta.subtitle;
+  document.title = `${meta.title} | SimDeliver 3D 资产工程台`;
+
+  if (nextBtn) {
+    nextBtn.dataset.gotoView = meta.nextView;
+    nextBtn.textContent = meta.nextLabel;
+    nextBtn.className = name === "samples" ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+  }
+
+  if (options.moveFocus && heading) {
+    heading.focus();
+  }
 
   if (name === "overview") loadOverview();
   if (name === "warehouse") loadAssets();
   if (name === "inspector" && !state.currentDetail) populateAssetSelectors(true);
   if (name === "diff") populateDiffSelectors();
+  if (name === "scene") {
+    populateSceneAssetDropdown();
+    loadAssembledScenes();
+  }
   if (name === "samples") {
     populateSampleSelectors();
     loadDeliveries();
   }
-  if (name === "batch-scene") {
-    populateSceneAssetDropdown();
-    loadAssembledScenes();
+}
+
+/* ==================== 无障碍标签页 (Tabs) 控制器 ==================== */
+function activateTab(tablist, selectedTab, focusSelected = false) {
+  const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+  for (const tab of tabs) {
+    const isSelected = tab === selectedTab;
+    tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+    tab.toggleAttribute("focusgroupstart", isSelected);
+    if (!Object.hasOwn(HTMLElement.prototype, "focusGroup")) {
+      tab.tabIndex = isSelected ? 0 : -1;
+    }
+
+    const panel = document.querySelector(`[role="tabpanel"][aria-labelledby="${tab.id}"]`);
+    if (panel) {
+      if (isSelected) {
+        panel.removeAttribute("hidden");
+      } else {
+        panel.setAttribute("hidden", "until-found");
+      }
+    }
+  }
+
+  if (focusSelected) selectedTab.focus();
+  try {
+    selectedTab.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+  } catch {
+    selectedTab.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }
 
-function switchStudioTab(tab, btn) {
-  btn.parentElement.querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
-  btn.classList.add("active");
-  document.getElementById("studio-pane-run").style.display = tab === "run" ? "block" : "none";
-  document.getElementById("studio-pane-tools").style.display = tab === "tools" ? "block" : "none";
+function setupTablists() {
+  const hasNativeFocusGroup = Object.hasOwn(HTMLElement.prototype, "focusGroup");
+
+  document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    if (!hasNativeFocusGroup) {
+      tabs.forEach((tab) => {
+        tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
+      });
+    }
+
+    tablist.addEventListener("click", (e) => {
+      const tab = e.target.closest('[role="tab"]');
+      if (tab && tablist.contains(tab)) {
+        activateTab(tablist, tab, false);
+      }
+    });
+
+    if (!hasNativeFocusGroup) {
+      tablist.addEventListener("keydown", (e) => {
+        const current = e.target.closest('[role="tab"]');
+        if (!current) return;
+        const idx = tabs.indexOf(current);
+        let nextIdx = -1;
+        if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === "Home") nextIdx = 0;
+        else if (e.key === "End") nextIdx = tabs.length - 1;
+
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          activateTab(tablist, tabs[nextIdx], true);
+        }
+      });
+    }
+
+    tabs.forEach((tab) => {
+      const panel = document.querySelector(`[role="tabpanel"][aria-labelledby="${tab.id}"]`);
+      if (panel) {
+        panel.addEventListener("beforematch", () => activateTab(tablist, tab, false));
+      }
+    });
+  });
 }
 
-function switchInspectorSubTab(tab, btn) {
-  btn.parentElement.querySelectorAll(".sub-tab").forEach((b) => b.classList.remove("active"));
-  btn.classList.add("active");
-  ["files", "readme", "html-report", "raw-json"].forEach((k) => {
-    document.getElementById("insp-tab-" + k).style.display = k === tab ? "block" : "none";
+/* ==================== 原生模态任务记录抽屉 (<dialog>) ==================== */
+function setupJobDrawer() {
+  const dialog = document.getElementById("job-drawer");
+  if (!dialog) return;
+
+  // 针对不支持 closedby="any" 的浏览器补充点击遮罩轻关闭回退
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    dialog.addEventListener("click", (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) dialog.close();
+    });
+  }
+
+  dialog.addEventListener("close", () => {
+    dialog.returnValue = "";
+    while (state.deferredToasts.length > 0) {
+      showToast(state.deferredToasts.shift());
+    }
   });
 }
 
 function toggleJobDrawer(open) {
-  document.getElementById("drawer-backdrop").classList.toggle("open", open);
-  document.getElementById("job-drawer").classList.toggle("open", open);
-  if (open) loadJobsList();
+  const dialog = document.getElementById("job-drawer");
+  if (!dialog) return;
+  if (open) {
+    if (!dialog.open) dialog.showModal();
+    loadJobsList();
+  } else if (dialog.open) {
+    dialog.close();
+  }
 }
 
 /* ==================== 全局总览与资源初始化 ==================== */
@@ -109,9 +340,10 @@ async function loadOverview() {
   if (!res.ok) return;
   const data = await res.json();
 
-  document.getElementById("sb-dialect").textContent = data.database_dialect.toUpperCase();
+  const dialectUpper = String(data.database_dialect || "").toUpperCase();
+  document.getElementById("sb-dialect").textContent = dialectUpper;
   document.getElementById("sb-blobs").textContent = data.cas_blob_count;
-  document.getElementById("health-chip").textContent = `🟢 在线 (${data.database_dialect.toUpperCase()})`;
+  document.getElementById("health-chip").textContent = `服务在线 · ${dialectUpper}`;
 
   const k = data.kpis;
   document.getElementById("kpi-assets").textContent = k.total_assets;
@@ -127,53 +359,55 @@ async function loadOverview() {
   document.getElementById("nav-dlv-count").textContent = k.total_deliveries;
   updateRunningBadge(k.running_jobs);
 
-  // 材质下拉填充
   const matSel = document.getElementById("run-material");
   if (matSel && matSel.options.length === 0 && data.materials) {
     matSel.innerHTML = Object.entries(data.materials)
-      .map(([name, rho]) => `<option value="${esc(name)}" ${name === "default" ? "selected" : ""}>${esc(name)} (${rho} kg/m³)</option>`)
+      .map(
+        ([name, rho]) =>
+          `<option value="${esc(name)}" ${name === "default" ? "selected" : ""}>${esc(name)} (${rho} kg/m³)</option>`
+      )
       .join("");
     updateRunCliPreview();
   }
 
-  // 质量等级进度条
   const totalG = Math.max(1, k.total_assets);
   const gDist = data.grade_distribution || {};
   document.getElementById("ov-grade-bars").innerHTML = ["S", "A", "B", "REJECT"]
     .map((g) => {
       const cnt = gDist[g] || 0;
       const pct = Math.round((cnt / totalG) * 100);
+      const labelId = `grade-bar-lbl-${g}`;
       return `
-        <div style="margin-bottom:8px;">
-          <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:3px;">
-            <span><span class="badge grade-${g}">${g}</span> 评级资产</span>
+        <div class="mb-14">
+          <div class="progress-meta">
+            <span id="${labelId}"><span class="badge grade-${g}">${g}</span> 等级资产</span>
             <span class="mono">${cnt} (${pct}%)</span>
           </div>
-          <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+          <progress max="100" value="${pct}" aria-labelledby="${labelId}"></progress>
         </div>`;
     })
     .join("");
 
-  // 工具链矩阵
   document.getElementById("ov-toolchain-grid").innerHTML = Object.entries(data.toolchain || {})
     .map(
-      ([k, v]) => `
-      <div style="background:var(--bg-card-alt); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:12px;">
-        <div>${v.ready ? "🟢" : "🟠"} <strong style="text-transform:uppercase;">${esc(k)}</strong></div>
-        <div class="mono" style="color:var(--text-dim); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(v.detail)}">${esc(v.detail)}</div>
+      ([key, info]) => `
+      <div class="toolchain-item">
+        <div class="toolchain-item-head">
+          <strong style="text-transform:uppercase;">${esc(key)}</strong>
+          <span class="badge ${info.ready ? "badge-pass" : "status-RUNNING"}">${info.ready ? "就绪" : "待配置"}</span>
+        </div>
+        <div class="mono toolchain-item-detail">${esc(info.detail)}</div>
       </div>`
     )
     .join("");
 
-  // 最近入库卡片
   const recentBox = document.getElementById("ov-recent-assets");
   if ((data.recent_assets || []).length === 0) {
-    recentBox.innerHTML = `<div style="color:var(--text-muted); padding:20px 0;">仓库暂无资产，点击右上角「＋ 新建 3D 生产任务」一键体验全链路标准化入库！</div>`;
+    recentBox.innerHTML = `<div class="empty-hint">仓库暂无资产，请从左侧「步骤 1：单品接入与生产」上传或选用示例模型开始标准化入库。</div>`;
   } else {
     recentBox.innerHTML = data.recent_assets.map(renderAssetCardHtml).join("");
   }
 
-  // 最近作业流
   const jobsBox = document.getElementById("ov-recent-jobs");
   const rJobs = data.recent_jobs || [];
   jobsBox.innerHTML =
@@ -181,17 +415,17 @@ async function loadOverview() {
       .slice(0, 5)
       .map(
         (j) => `
-      <div style="padding:8px 0; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <div style="min-width:0;">
-          <div style="font-size:12.5px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-            <span class="mono" style="color:var(--accent);">[${esc(j.source.toUpperCase())}]</span> ${esc(j.title)}
+      <div style="padding-block:0.5rem; border-block-end:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+        <div style="min-inline-size:0;">
+          <div style="font-size:0.8125rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            <span class="mono" style="color:var(--brand);">[${esc(j.source.toUpperCase())}]</span> ${esc(j.title)}
           </div>
-          <div style="font-size:11px; color:var(--text-dim);">${esc(j.current_stage)} · ${j.elapsed_s}s</div>
+          <div style="font-size:0.6875rem; color:var(--text-subtle);">${esc(j.current_stage)} · ${j.elapsed_s}s</div>
         </div>
         <span class="badge status-${esc(j.status)}">${esc(j.status)}</span>
       </div>`
       )
-      .join("") || `<div style="color:var(--text-muted); font-size:12px;">暂无任务执行记录</div>`;
+      .join("") || `<div class="empty-hint">暂无任务执行记录</div>`;
 }
 
 async function loadWorkspaceInputs() {
@@ -203,7 +437,7 @@ async function loadWorkspaceInputs() {
   const presetSel = document.getElementById("run-preset-select");
   const currentVal = presetSel.value;
   presetSel.innerHTML =
-    `<option value="">-- 选择示例扫描粗模或 Web 上传模型 (${data.upstream_inputs.length} 个可用) --</option>` +
+    `<option value="">-- 选择示例扫描粗模或已上传模型 (${data.upstream_inputs.length} 个可用) --</option>` +
     data.upstream_inputs
       .map((item) => `<option value="${esc(item.path)}" data-cat="${esc(item.category)}">${esc(item.label)}</option>`)
       .join("");
@@ -221,10 +455,12 @@ async function loadWorkspaceInputs() {
     .join("");
 }
 
-/* ==================== 生产中心 (Studio: Upload & Run & Tools) ==================== */
+/* ==================== 步骤 1: 单品接入与生产 ==================== */
 function setupDropzone() {
   const dz = document.getElementById("upload-dropzone");
-  if (!dz) return;
+  const fileInput = document.getElementById("file-upload-input");
+  if (!dz || !fileInput) return;
+
   ["dragenter", "dragover"].forEach((ev) =>
     dz.addEventListener(ev, (e) => {
       e.preventDefault();
@@ -241,31 +477,30 @@ function setupDropzone() {
     const file = e.dataTransfer?.files?.[0];
     if (file) uploadModelFile(file);
   });
-}
-
-function handleFileSelected(event) {
-  const file = event.target.files?.[0];
-  if (file) uploadModelFile(file);
+  fileInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) uploadModelFile(file);
+  });
 }
 
 async function uploadModelFile(file) {
   const hint = document.getElementById("upload-status-hint");
-  hint.textContent = `⏳ 正在流式上传 ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
+  hint.textContent = `正在上传 ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
   const res = await fetch(`/api/workspace/upload?filename=${encodeURIComponent(file.name)}`, {
     method: "POST",
     body: file,
   });
   const data = await res.json();
   if (!res.ok) {
-    hint.textContent = `❌ 上传失败: ${data.detail || "未知错误"}`;
+    hint.textContent = `上传失败：${data.detail || "未知错误"}`;
     return;
   }
-  hint.textContent = `✅ 已上传至工作区: ${data.input_path}`;
+  hint.textContent = `已上传至工作区：${data.input_path}`;
   document.getElementById("run-input-path").value = data.input_path;
   document.getElementById("run-asset-id").value = data.suggested_asset_id;
   updateRunCliPreview();
   await loadWorkspaceInputs();
-  showToast(`模型上传成功: ${file.name}`);
+  showToast(`模型上传完成：${file.name}`);
 }
 
 function applyPresetInput() {
@@ -322,15 +557,22 @@ function updateRunCliPreview() {
   if (p.skip_render) args.push("--skip-render");
   if (p.ingest) args.push("--ingest");
   if (p.ingest && p.auto_publish) args.push("--auto-publish");
-  document.getElementById("run-cli-preview").textContent = args.join(" ");
+  const el = document.getElementById("run-cli-preview");
+  if (el) el.textContent = args.join(" ");
 }
 
-async function submitPipelineRun() {
+async function submitPipelineRun(event) {
+  if (event) event.preventDefault();
+  const inputEl = document.getElementById("run-input-path");
   const payload = collectRunFormPayload();
   if (!payload.input_path) {
-    showToast("请先上传模型或输入模型路径");
+    inputEl.setAttribute("aria-invalid", "true");
+    inputEl.focus();
+    showToast("请先上传模型或填写输入模型路径");
     return;
   }
+  inputEl.removeAttribute("aria-invalid");
+
   const btn = document.getElementById("btn-launch-run");
   btn.disabled = true;
   document.getElementById("active-job-result-box").innerHTML = "";
@@ -342,13 +584,13 @@ async function submitPipelineRun() {
     });
     const job = await res.json();
     if (!res.ok) {
-      showToast(`提交失败: ${job.detail || "参数错误"}`);
+      showToast(`提交失败：${job.detail || "参数错误"}`);
       return;
     }
     state.activeJobId = job.job_id;
     renderActiveJobConsole(job);
     ensureJobPolling();
-    showToast(`任务已启动: ${job.title}`);
+    showToast(`生产任务已启动：${job.title}`);
   } finally {
     btn.disabled = false;
   }
@@ -357,17 +599,19 @@ async function submitPipelineRun() {
 async function quickSniffFromRunForm() {
   const path = document.getElementById("run-input-path").value.trim();
   if (!path) {
-    showToast("请先选择输入模型路径");
+    document.getElementById("run-input-path").focus();
+    showToast("请先选择或填写输入模型路径");
     return;
   }
   document.getElementById("tool-sniff-path").value = path;
   document.getElementById("tool-sniff-cat").value = document.getElementById("run-category").value;
-  const tabs = document.querySelectorAll("#view-studio .sub-tab");
-  switchStudioTab("tools", tabs[1]);
+  const toolsTab = document.getElementById("studio-tab-tools");
+  if (toolsTab) activateTab(toolsTab.closest('[role="tablist"]'), toolsTab, false);
   await runToolSniff();
 }
 
-async function runToolSniff() {
+async function runToolSniff(event) {
+  if (event) event.preventDefault();
   const path = document.getElementById("tool-sniff-path").value.trim();
   const category = document.getElementById("tool-sniff-cat").value;
   const out = document.getElementById("tool-sniff-out");
@@ -381,11 +625,12 @@ async function runToolSniff() {
   out.textContent = JSON.stringify(data, null, 2);
 }
 
-async function runToolDoctor() {
+async function runToolDoctor(event) {
+  if (event) event.preventDefault();
   const dir = document.getElementById("tool-pkg-dir").value.trim();
   const fix = document.getElementById("tool-doc-fix").checked;
   const out = document.getElementById("tool-doc-out");
-  out.textContent = "正在运行 Compatibility Doctor...";
+  out.textContent = "正在执行兼容性诊断与修复...";
   const res = await fetch("/api/ops/doctor", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -406,7 +651,8 @@ async function runToolValidate() {
   out.textContent = JSON.stringify(await res.json(), null, 2);
 }
 
-async function runToolWarehouseIngest() {
+async function runToolWarehouseIngest(event) {
+  if (event) event.preventDefault();
   const dir = document.getElementById("tool-wh-dir").value.trim();
   const semver = document.getElementById("tool-wh-ver").value.trim() || null;
   const bump = document.getElementById("tool-wh-bump").value;
@@ -420,10 +666,14 @@ async function runToolWarehouseIngest() {
   });
   const data = await res.json();
   if (!res.ok) {
-    box.innerHTML = `<span style="color:var(--red);">入库失败: ${esc(data.detail)}</span>`;
+    box.innerHTML = `<div class="alert-banner alert-danger">入库失败：${esc(data.detail)}</div>`;
     return;
   }
-  box.innerHTML = `<span style="color:var(--green);">✅ 入库成功: <strong>${esc(data.asset_id)} v${esc(data.semver)}</strong> (${esc(data.lifecycle_status)})</span> · <button class="btn btn-secondary btn-sm" onclick="inspectAsset('${esc(data.asset_id)}', '${esc(data.semver)}')">打开三维检视</button>`;
+  box.innerHTML = `
+    <div class="alert-banner alert-success">
+      <span>入库成功：<strong>${esc(data.asset_id)} v${esc(data.semver)}</strong> (${esc(data.lifecycle_status)})</span>
+      <button type="button" class="btn btn-primary btn-sm" data-action="inspect" data-asset-id="${esc(data.asset_id)}" data-semver="${esc(data.semver)}">前往步骤 4：三维检视</button>
+    </div>`;
   await refreshAllData();
 }
 
@@ -431,8 +681,8 @@ async function runToolWarehouseIngest() {
 function updateRunningBadge(cnt) {
   const el = document.getElementById("running-jobs-count");
   const pill = document.getElementById("jobs-pill-btn");
-  el.textContent = cnt;
-  pill.classList.toggle("running", cnt > 0);
+  if (el) el.textContent = cnt;
+  if (pill) pill.classList.toggle("running", cnt > 0);
 }
 
 function renderActiveJobConsole(job) {
@@ -441,11 +691,14 @@ function renderActiveJobConsole(job) {
   badge.textContent = job.status;
   document.getElementById("active-job-stage").textContent = job.current_stage;
   document.getElementById("active-job-pct").textContent = `${job.progress_pct}%`;
-  document.getElementById("active-job-bar").style.width = `${job.progress_pct}%`;
 
-  const consoleEl = document.getElementById("active-job-console");
-  consoleEl.textContent = (job.logs || []).join("\n");
-  consoleEl.scrollTop = consoleEl.scrollHeight;
+  const bar = document.getElementById("active-job-bar");
+  bar.value = Number(job.progress_pct) || 0;
+
+  const consoleCode = document.getElementById("active-job-console");
+  const consolePre = consoleCode.parentElement;
+  consoleCode.textContent = (job.logs || []).join("\n");
+  if (consolePre) consolePre.scrollTop = consolePre.scrollHeight;
 
   const resBox = document.getElementById("active-job-result-box");
   if (job.status === "SUCCEEDED" && job.result) {
@@ -453,15 +706,20 @@ function renderActiveJobConsole(job) {
     if (job.job_type === "pipeline_run") {
       const ver = r.ingested_version ? r.ingested_version.semver : r.version;
       resBox.innerHTML = `
-        <div style="background:var(--green-bg); border:1px solid rgba(34,197,94,0.4); border-radius:8px; padding:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div class="alert-banner alert-success">
           <div>
-            <strong>🎉 生产完成: ${esc(r.asset_id)} v${esc(ver)}</strong> · 门禁 <strong>${esc(r.overall_status)}</strong> · 评级 <span class="badge grade-${esc(r.quality_grade)}">${esc(r.quality_grade)} (${r.quality_score})</span>
+            <strong>生产完成：${esc(r.asset_id)} v${esc(ver)}</strong> · 门禁 <strong>${esc(r.overall_status)}</strong> · 评级 <span class="badge grade-${esc(r.quality_grade)}">${esc(r.quality_grade)} (${r.quality_score})</span>
           </div>
-          ${r.ingested_version ? `<button class="btn btn-primary btn-sm" onclick="inspectAsset('${esc(r.asset_id)}', '${esc(ver)}')">🔬 查看 3D 资产与五维报告</button>` : ""}
+          ${
+            r.ingested_version
+              ? `<button type="button" class="btn btn-primary btn-sm" data-action="inspect" data-asset-id="${esc(r.asset_id)}" data-semver="${esc(ver)}">进入步骤 4：检视资产</button>`
+              : ""
+          }
         </div>`;
+      announceStatus(`资产 ${r.asset_id} 生产与质检已完成`);
     }
   } else if (job.status === "FAILED") {
-    resBox.innerHTML = `<div style="background:var(--red-bg); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:10px; color:#fca5a5;">执行失败: ${esc(job.error || "查看上方日志")}</div>`;
+    resBox.innerHTML = `<div class="alert-banner alert-danger">执行失败：${esc(job.error || "请检查上方日志输出")}</div>`;
   }
 }
 
@@ -490,7 +748,9 @@ async function pollJobsTick() {
       }
     }
   }
-  if (document.getElementById("job-drawer").classList.contains("open")) {
+
+  const dialog = document.getElementById("job-drawer");
+  if (dialog && dialog.open) {
     renderDrawerJobs(jobs);
   }
   if (runningCnt === 0 && !state.activeJobId) {
@@ -511,20 +771,25 @@ function renderDrawerJobs(jobs) {
     jobs
       .map(
         (j) => `
-      <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <div class="job-item-card">
+        <div class="job-item-head">
           <strong>[${esc(j.source.toUpperCase())}] ${esc(j.title)}</strong>
           <span class="badge status-${esc(j.status)}">${esc(j.status)}</span>
         </div>
-        <div style="font-size:12px; color:var(--text-muted); margin:4px 0;">${esc(j.current_stage)} (${j.progress_pct}% · ${j.elapsed_s}s)</div>
-        ${j.cli_equiv ? `<div class="mono" style="background:#050811; padding:6px 8px; border-radius:4px; color:#7dd3fc; overflow-x:auto; white-space:nowrap; margin-top:6px;">${esc(j.cli_equiv)}</div>` : ""}
+        <div style="font-size:0.75rem; color:var(--text-muted); margin-block:0.25rem;">${esc(j.current_stage)} (${j.progress_pct}% · ${j.elapsed_s}s)</div>
+        ${
+          j.cli_equiv
+            ? `<div class="mono" style="background:var(--bg-subtle); border:1px solid var(--border-subtle); padding:0.375rem 0.5rem; border-radius:4px; overflow-x:auto; white-space:nowrap; margin-block-start:0.375rem;">${esc(j.cli_equiv)}</div>`
+            : ""
+        }
       </div>`
       )
-      .join("") || `<div style="color:var(--text-muted);">暂无任务记录</div>`;
+      .join("") || `<div class="empty-hint">暂无任务记录</div>`;
 }
 
-/* ==================== 批量产线与多物体语义场景 ==================== */
-async function submitBatchRun() {
+/* ==================== 步骤 2: 批量产线入库 ==================== */
+async function submitBatchRun(event) {
+  if (event) event.preventDefault();
   const payload = {
     input_dir: document.getElementById("batch-in-dir").value.trim(),
     workers: parseInt(document.getElementById("batch-workers").value || "2", 10),
@@ -533,7 +798,7 @@ async function submitBatchRun() {
     skip_render: document.getElementById("batch-skip-render").checked,
     auto_ingest_passed: document.getElementById("batch-auto-ingest").checked,
   };
-  document.getElementById("batch-result-panel").innerHTML = `<div style="color:var(--accent);">⏳ 批量产线已在后台启动，正在并发处理...</div>`;
+  document.getElementById("batch-result-panel").innerHTML = `<div class="alert-banner alert-warning">批量产线任务已在后台启动，正在并发标准化处理...</div>`;
   const res = await fetch("/api/ops/batch-run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -541,45 +806,430 @@ async function submitBatchRun() {
   });
   const job = await res.json();
   if (!res.ok) {
-    document.getElementById("batch-result-panel").innerHTML = `<span style="color:var(--red);">${esc(job.detail)}</span>`;
+    document.getElementById("batch-result-panel").innerHTML = `<div class="alert-banner alert-danger">${esc(job.detail)}</div>`;
     return;
   }
   state.activeJobId = job.job_id;
   ensureJobPolling();
-  showToast("批量任务已提交至后台队列");
+  showToast("批量标准化任务已提交至后台队列");
 }
 
 function renderBatchResult(r) {
   document.getElementById("batch-result-panel").innerHTML = `
-    <div style="background:var(--bg-card-alt); border:1px solid var(--border); border-radius:8px; padding:12px;">
-      <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-        <strong>批次 ${esc(r.batch_id)} 完成</strong>
-        <span class="badge grade-A">FPY 一次良率: ${r.first_pass_yield_pct}%</span>
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-block-end:0.5rem;">
+        <strong>批次 ${esc(r.batch_id)} 执行完成</strong>
+        <span class="badge grade-A">FPY 一次良率 ${r.first_pass_yield_pct}%</span>
       </div>
-      <div style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">
+      <div style="font-size:0.75rem; color:var(--text-muted); margin-block-end:0.75rem;">
         总计 ${r.total_assets} · 通过 ${r.passed_count} · 拦截 ${r.failed_count} · 异常 ${r.error_count} · 续跑跳过 ${r.skipped_count}
       </div>
-      <table>
-        <thead><tr><th>Asset</th><th>状态</th><th>评级</th><th>得分</th><th>耗时</th></tr></thead>
+      <div class="table-wrapper" tabindex="0" role="region" aria-label="批次资产质检结果">
+        <table>
+          <thead><tr><th scope="col">资产 ID</th><th scope="col">状态</th><th scope="col">评级</th><th scope="col">得分</th><th scope="col">耗时</th></tr></thead>
+          <tbody>
+            ${(r.results || [])
+              .map(
+                (item) => `<tr>
+                  <td class="mono">${esc(item.asset_id)}</td>
+                  <td>${esc(item.status)}</td>
+                  <td><span class="badge grade-${esc(item.quality_grade)}">${esc(item.quality_grade)}</span></td>
+                  <td>${item.quality_score}</td>
+                  <td class="mono">${item.elapsed_s}s</td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+/* ==================== 步骤 3: 资产入库总仓 ==================== */
+function setWarehouseLayout(mode) {
+  state.warehouseLayout = mode;
+  document.getElementById("wh-mode-cards").setAttribute("aria-pressed", mode === "cards" ? "true" : "false");
+  document.getElementById("wh-mode-table").setAttribute("aria-pressed", mode === "table" ? "true" : "false");
+  document.getElementById("wh-cards-container").hidden = mode !== "cards";
+  document.getElementById("wh-table-container").hidden = mode !== "table";
+}
+
+function resetAssetFilters() {
+  ["f-search", "f-category", "f-grade", "f-articulated", "f-hulls", "f-faces", "f-min-score"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  loadAssets();
+}
+
+function renderAssetCardHtml(r) {
+  const aid = r.asset.asset_id;
+  const ver = r.latest_version.semver;
+  const thumbUrl = `/api/assets/${encodeURIComponent(aid)}/versions/${encodeURIComponent(ver)}/previews/iso.png`;
+  const fallbackUrl = `/api/assets/${encodeURIComponent(aid)}/versions/${encodeURIComponent(ver)}/previews/front.png`;
+  return `
+    <article class="asset-card">
+      <div class="asset-thumb">
+        <button type="button" class="asset-thumb-btn" data-action="inspect" data-asset-id="${esc(aid)}" data-semver="${esc(ver)}" aria-label="检视资产 ${esc(aid)} 版本 v${esc(ver)}">
+          <img src="${thumbUrl}" data-fallback-src="${fallbackUrl}" alt="${esc(aid)} 预览图" loading="lazy" width="320" height="200" />
+        </button>
+        <div class="asset-thumb-badges">
+          <span class="badge status-${esc(r.latest_version.lifecycle_status)}">${esc(r.latest_version.lifecycle_status)}</span>
+          <span class="badge grade-${esc(r.latest_version.qa_grade)}">${esc(r.latest_version.qa_grade)} · ${r.latest_version.qa_score.toFixed(1)}</span>
+        </div>
+      </div>
+      <div class="asset-body">
+        <div class="asset-title-row">
+          <strong class="mono">${esc(aid)}</strong>
+          <span class="mono" style="color:var(--brand); font-size:0.75rem;">v${esc(ver)} (${r.version_count} 版)</span>
+        </div>
+        <div class="asset-meta-row">
+          <span>${esc(r.asset.category)} · ${r.asset.is_articulated ? "可动关节" : "刚体"}</span>
+          <span class="mono">${r.latest_version.visual_faces} 面 / ${r.latest_version.collision_hulls} 凸包</span>
+        </div>
+        <div class="asset-actions">
+          <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-action="inspect" data-asset-id="${esc(aid)}" data-semver="${esc(ver)}">三维检视</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="diff" data-asset-id="${esc(aid)}">版本评审</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="sample" data-asset-id="${esc(aid)}" data-semver="${esc(ver)}">定制切片</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+async function loadAssets(event) {
+  if (event) event.preventDefault();
+  const p = new URLSearchParams();
+  const map = {
+    search: "f-search",
+    category: "f-category",
+    qa_grade: "f-grade",
+    is_articulated: "f-articulated",
+    max_convex_hulls: "f-hulls",
+    max_faces: "f-faces",
+    min_score: "f-min-score",
+  };
+  Object.entries(map).forEach(([param, id]) => {
+    const val = document.getElementById(id)?.value?.trim();
+    if (val) p.set(param, val);
+  });
+
+  const res = await fetch("/api/assets?" + p.toString());
+  if (!res.ok) return;
+  const rows = await res.json();
+  if (p.toString() === "") {
+    state.assets = rows;
+    document.getElementById("nav-asset-count").textContent = rows.length;
+  }
+
+  document.getElementById("wh-cards-container").innerHTML =
+    rows.map(renderAssetCardHtml).join("") ||
+    `<div class="card span-full empty-hint">未匹配到符合筛选条件的资产。</div>`;
+
+  document.getElementById("assets-tbody").innerHTML =
+    rows
+      .map(
+        (r) => `
+      <tr>
+        <th scope="row" class="mono">
+          <strong>${esc(r.asset.asset_id)}</strong>
+          <div style="font-weight:400; color:var(--text-muted); font-size:0.75rem;">${esc(r.asset.name)}</div>
+        </th>
+        <td>${esc(r.asset.category)} · ${r.asset.is_articulated ? "可动关节" : "刚体"}</td>
+        <td class="mono">v${esc(r.latest_version.semver)} (${r.version_count} 版)</td>
+        <td><span class="badge status-${esc(r.latest_version.lifecycle_status)}">${esc(r.latest_version.lifecycle_status)}</span></td>
+        <td><span class="badge grade-${esc(r.latest_version.qa_grade)}">${esc(r.latest_version.qa_grade)}</span> ${r.latest_version.qa_score.toFixed(1)}</td>
+        <td class="mono">${r.latest_version.visual_faces} 面 / ${r.latest_version.collision_hulls} 凸包</td>
+        <td>
+          <div class="btn-group">
+            <button type="button" class="btn btn-primary btn-sm" data-action="inspect" data-asset-id="${esc(r.asset.asset_id)}" data-semver="${esc(r.latest_version.semver)}">三维检视</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="diff" data-asset-id="${esc(r.asset.asset_id)}">版本</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="sample" data-asset-id="${esc(r.asset.asset_id)}" data-semver="${esc(r.latest_version.semver)}">切片</button>
+          </div>
+        </td>
+      </tr>`
+      )
+      .join("") || `<tr><td colspan="7" class="empty-hint">暂无入库资产</td></tr>`;
+}
+
+/* ==================== 步骤 4: 三维检视与质检 ==================== */
+async function inspectAsset(assetId, semver) {
+  switchView("inspector", { moveFocus: true });
+  await populateAssetSelectors(false, assetId, semver);
+  await loadQualityDetail();
+}
+
+async function populateAssetSelectors(autoLoadFirst = false, targetAsset = null, targetVer = null) {
+  if (state.assets.length === 0) await loadAssets();
+  const assetSel = document.getElementById("q-asset-select");
+  assetSel.innerHTML =
+    state.assets
+      .map((r) => `<option value="${esc(r.asset.asset_id)}">${esc(r.asset.asset_id)} (${esc(r.asset.category)})</option>`)
+      .join("") || `<option value="">暂无资产</option>`;
+  if (targetAsset) assetSel.value = targetAsset;
+  await onInspectorAssetChanged(targetVer, autoLoadFirst);
+}
+
+async function onInspectorAssetChanged(preferredVer = null, autoLoad = true) {
+  const assetId = document.getElementById("q-asset-select").value;
+  const verSel = document.getElementById("q-semver-select");
+  if (!assetId) {
+    verSel.innerHTML = "";
+    return;
+  }
+  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
+  if (!res.ok) return;
+  const versions = await res.json();
+  verSel.innerHTML = versions
+    .map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)} · ${esc(v.qa_grade)})</option>`)
+    .join("");
+  if (preferredVer && typeof preferredVer === "string") verSel.value = preferredVer;
+  if (autoLoad) await loadQualityDetail();
+}
+
+async function loadQualityDetail() {
+  const assetId = document.getElementById("q-asset-select").value;
+  const semver = document.getElementById("q-semver-select").value;
+  if (!assetId || !semver) return;
+
+  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  state.currentDetail = { assetId, semver, data };
+
+  const m = data.manifest;
+  const qr = data.quality_report;
+
+  const glbPath = m.exports?.visual_glb;
+  const rrdEntry = (m.files || []).find((f) => f.path.endsWith(".rrd"));
+  document.getElementById("inspector-3d-links").innerHTML = `
+    ${m.exports?.usd ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.usd}" download>下载 USD</a>` : ""}
+    ${m.exports?.urdf ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.urdf}" download>下载 URDF</a>` : ""}
+    ${m.exports?.mjcf ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.mjcf}" download>下载 MJCF</a>` : ""}
+    ${rrdEntry ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${rrdEntry.path}" download>物理回放 (.rrd)</a>` : ""}
+  `;
+
+  const bbox = (m.metadata?.bounding_box_m || [0, 0, 0]).map((v) => Number(v).toFixed(3)).join(" × ");
+  document.getElementById("inspector-viewer-stage").innerHTML = glbPath
+    ? `<div class="viewer-frame">
+        <model-viewer src="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${glbPath}" alt="${esc(assetId)} 三维交互网格" camera-controls auto-rotate shadow-intensity="0.8"></model-viewer>
+        <div class="viewer-meta-bar">
+          <span>包围盒尺寸：${bbox} m (Z-up)</span>
+          <span>估算质量：${Number(m.physics?.total_mass_kg || 0).toFixed(3)} kg (${esc(m.physics?.material_name)})</span>
+        </div>
+      </div>`
+    : `<div class="empty-hint">当前版本未包含 GLB 视觉网格</div>`;
+
+  const views = Object.keys(m.exports?.previews || {});
+  document.getElementById("preview-gallery").innerHTML =
+    views
+      .map(
+        (v) => `
+      <div class="preview-item">
+        <a href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/previews/${encodeURIComponent(v)}.png" target="_blank" rel="noopener">
+          <img src="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/previews/${encodeURIComponent(v)}.png" alt="${esc(assetId)} ${esc(v)} 视角预览图" loading="lazy" width="180" height="180" />
+        </a>
+        <div class="mono" style="color:var(--text-muted); font-size:0.75rem; margin-block-start:0.25rem;">${esc(v)}</div>
+      </div>`
+      )
+      .join("") || `<div class="empty-hint" style="grid-column:1/-1;">未生成渲染预览图 (--skip-render)</div>`;
+
+  document.getElementById("inspector-grade-badge").innerHTML = `<span class="badge grade-${esc(qr.quality_grade)}">${esc(qr.overall_status)} · ${esc(qr.quality_grade)} 级 (${qr.quality_score} / 100)</span>`;
+
+  const ba = qr.before_after_comparison;
+  document.getElementById("inspector-ba-cards").innerHTML = `
+    <div class="grid-3">
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">坐标系对齐</div>
+        <div class="mono stat-mini-val">${esc(ba.coordinate_system.before)} → <span style="color:var(--brand);">${esc(ba.coordinate_system.after)}</span></div>
+      </div>
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">三角面精简 (${ba.visual_faces.reduction_pct}%)</div>
+        <div class="mono stat-mini-val">${ba.visual_faces.before} → <span style="color:var(--success);">${ba.visual_faces.after}</span></div>
+      </div>
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">悬浮噪点剔除</div>
+        <div class="mono stat-mini-val">剔除 ${ba.floating_components.removed} 块 (${ba.floating_components.before}→${ba.floating_components.after})</div>
+      </div>
+    </div>`;
+
+  const d = qr.dimensions;
+  const dimSpecs = [
+    ["1. 几何与拓扑 (Geometry · 25%)", d.geometry.score, d.geometry.status, `清洗后面数 ${d.geometry.cleaned_faces} · 退化面 ${d.geometry.degenerate_faces} · 底面 Z 偏移 ${d.geometry.z_min_offset_m}m`],
+    ["2. 材质与跨平台兼容 (Compatibility · 20%)", d.compatibility.score, d.compatibility.status, `缺图 ${d.compatibility.missing_textures} · 绝对路径残留 ${d.compatibility.absolute_paths_found} · Linux 大小写失配 ${d.compatibility.linux_case_mismatches}`],
+    ["3. 碰撞体保真度 (Collision · 20%)", d.collision.score, d.collision.status, `CoACD 凸包数 ${d.collision.convex_hulls} · 碰撞总顶点 ${d.collision.total_collision_vertices} · 体积偏差 ${d.collision.volume_diff_pct}%`],
+    ["4. 物理仿真冒烟 (MuJoCo Smoke · 25%)", d.physics_smoke.score, d.physics_smoke.status, `${d.physics_smoke.sim_steps} 步测试 · 峰值速度 ${d.physics_smoke.max_vel_mps} m/s · 最低 Z=${d.physics_smoke.min_z_m} m`],
+    ["5. 交付文档一致性 (Doc Parity · 10%)", d.doc_parity.score, d.doc_parity.status, `核验文件 ${d.doc_parity.verified_files_count} 个 · SHA-256 失配 ${d.doc_parity.hash_mismatches}`],
+  ];
+  document.getElementById("inspector-5d-bars").innerHTML = dimSpecs
+    .map(
+      ([label, score, st, detail], idx) => `
+      <div class="dim-row">
+        <div class="dim-head">
+          <span id="dim-lbl-${idx}">${esc(label)}</span>
+          <span><span class="badge ${st === "PASS" ? "badge-pass" : "badge-fail"}">${esc(st)}</span> <strong class="mono">${score}</strong></span>
+        </div>
+        <progress max="100" value="${score}" aria-labelledby="dim-lbl-${idx}"></progress>
+        <div class="dim-metrics">${esc(detail)}</div>
+      </div>`
+    )
+    .join("");
+
+  const issues = [...(qr.blocking_issues || []), ...(qr.warnings || [])];
+  document.getElementById("inspector-issues-box").innerHTML = issues.length
+    ? issues
+        .map(
+          (i) =>
+            `<div class="alert-banner ${i.severity === "BLOCKING" ? "alert-danger" : "alert-warning"}" style="margin-block-end:0.375rem;"><span>[${esc(i.severity)}] <strong>${esc(i.code)}</strong>: ${esc(i.message)}</span></div>`
+        )
+        .join("")
+    : `<div class="alert-banner alert-success">零阻断缺陷与异常告警，满足黄金交付准入标准。</div>`;
+
+  document.getElementById("insp-files-body").innerHTML = `
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="随包全文件清单">
+      <table class="responsive-table" style="--label-2:'格式'; --label-3:'大小'; --label-4:'SHA-256'; --label-5:'下载';">
+        <thead><tr><th scope="col">包内相对路径</th><th scope="col">格式</th><th scope="col">大小 (KB)</th><th scope="col">SHA-256 内容寻址指纹</th><th scope="col">下载</th></tr></thead>
         <tbody>
-          ${(r.results || [])
+          ${(m.files || [])
             .map(
-              (item) => `<tr>
-                <td class="mono">${esc(item.asset_id)}</td>
-                <td>${esc(item.status)}</td>
-                <td><span class="badge grade-${esc(item.quality_grade)}">${esc(item.quality_grade)}</span></td>
-                <td>${item.quality_score}</td>
-                <td class="mono">${item.elapsed_s}s</td>
+              (f) => `<tr>
+                <th scope="row" class="mono">${esc(f.path)}</th>
+                <td class="mono">${esc(f.format)}</td>
+                <td class="mono">${(f.size_bytes / 1024).toFixed(1)} KB</td>
+                <td class="mono" style="color:var(--text-muted);">${esc(f.sha256.slice(0, 20))}...</td>
+                <td><a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${f.path}" download>下载 ${esc(f.path.split("/").pop())}</a></td>
               </tr>`
             )
             .join("")}
         </tbody>
       </table>
     </div>`;
+
+  document.getElementById("qr-json-output").textContent = JSON.stringify({ manifest: m, quality_report: qr }, null, 2);
+  document.getElementById("insp-html-iframe").src = `/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/aux/QUALITY_REPORT.html`;
+
+  const readmeRes = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/aux/DELIVERY_README.md`);
+  if (readmeRes.ok) {
+    document.getElementById("insp-readme-content").textContent = await readmeRes.text();
+  }
 }
 
+/* ==================== 步骤 5: 版本评审与发布 ==================== */
+async function openDiff(assetId) {
+  switchView("diff", { moveFocus: true });
+  await populateDiffSelectors(assetId);
+}
+
+async function populateDiffSelectors(preferredAsset = null) {
+  if (state.assets.length === 0) await loadAssets();
+  const sel = document.getElementById("d-asset-select");
+  sel.innerHTML =
+    state.assets
+      .map((r) => `<option value="${esc(r.asset.asset_id)}">${esc(r.asset.asset_id)} (${r.version_count} 个版本)</option>`)
+      .join("") || `<option value="">暂无资产</option>`;
+  if (preferredAsset) sel.value = preferredAsset;
+  await loadVersions();
+}
+
+async function loadVersions() {
+  const assetId = document.getElementById("d-asset-select").value;
+  if (!assetId) return;
+  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
+  if (!res.ok) return;
+  const versions = await res.json();
+
+  document.getElementById("versions-tbody").innerHTML = versions
+    .map(
+      (v) => `
+      <tr>
+        <th scope="row" class="mono"><strong>v${esc(v.semver)}</strong></th>
+        <td class="mono">${v.parent_semver ? "v" + esc(v.parent_semver) : "-"}</td>
+        <td><span class="badge status-${esc(v.lifecycle_status)}">${esc(v.lifecycle_status)}</span></td>
+        <td><span class="badge grade-${esc(v.qa_grade)}">${esc(v.qa_grade)}</span> ${v.qa_score.toFixed(1)}</td>
+        <td>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="inspect" data-asset-id="${esc(assetId)}" data-semver="${esc(v.semver)}">检视</button>
+            ${
+              v.lifecycle_status === "VERIFIED"
+                ? `<button type="button" class="btn btn-primary btn-sm" data-action="set-status" data-asset-id="${esc(assetId)}" data-semver="${esc(v.semver)}" data-status="PUBLISHED">晋升 PUBLISHED</button>`
+                : ""
+            }
+            ${
+              v.lifecycle_status !== "DEPRECATED"
+                ? `<button type="button" class="btn btn-danger btn-sm" data-action="set-status" data-asset-id="${esc(assetId)}" data-semver="${esc(v.semver)}" data-status="DEPRECATED">废弃</button>`
+                : ""
+            }
+          </div>
+        </td>
+      </tr>`
+    )
+    .join("");
+
+  const opts = versions.map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)})</option>`).join("");
+  document.getElementById("d-from-ver").innerHTML = opts;
+  document.getElementById("d-to-ver").innerHTML = opts;
+  if (versions.length >= 2) {
+    document.getElementById("d-from-ver").value = versions[1].semver;
+    document.getElementById("d-to-ver").value = versions[0].semver;
+    await runDiff();
+  } else if (versions.length === 1) {
+    document.getElementById("diff-delta-cards").innerHTML = "";
+    document.getElementById("diff-output").textContent = versions[0].changelog_md || "当前资产仅有单个初始版本 v" + versions[0].semver;
+  }
+}
+
+async function setStatus(assetId, semver, targetStatus) {
+  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_status: targetStatus }),
+  });
+  if (!res.ok) {
+    showToast("状态流转失败：" + (await res.text()));
+    return;
+  }
+  showToast(`${assetId} v${semver} 已更新为 ${targetStatus}`);
+  await loadVersions();
+  await loadAssets();
+}
+
+async function runDiff(event) {
+  if (event) event.preventDefault();
+  const assetId = document.getElementById("d-asset-select").value;
+  const fromVer = document.getElementById("d-from-ver").value;
+  const toVer = document.getElementById("d-to-ver").value;
+  if (!assetId || !fromVer || !toVer) return;
+  const res = await fetch(
+    `/api/assets/${encodeURIComponent(assetId)}/diff?from_ver=${encodeURIComponent(fromVer)}&to_ver=${encodeURIComponent(toVer)}`
+  );
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById("diff-output").textContent = data.detail || "跨版对比失败";
+    return;
+  }
+  const df = data.diff;
+  const fmtDelta = (n, unit = "") => (n > 0 ? `+${n}${unit}` : `${n}${unit}`);
+  document.getElementById("diff-delta-cards").innerHTML = `
+    <div class="grid-3">
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">三角面数变化</div>
+        <div class="mono stat-mini-val">${fmtDelta(df.faces_delta)} 面</div>
+      </div>
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">碰撞凸包变化</div>
+        <div class="mono stat-mini-val">${fmtDelta(df.hulls_delta)} 凸包</div>
+      </div>
+      <div class="stat-mini-card">
+        <div class="stat-mini-label">五维质量分变化</div>
+        <div class="mono stat-mini-val" style="color:var(--brand);">${fmtDelta(Number(df.qa_score_delta).toFixed(2))} 分</div>
+      </div>
+    </div>`;
+  document.getElementById("diff-output").textContent = data.changelog_md;
+}
+
+/* ==================== 步骤 6: 语义场景组装 ==================== */
 function populateSceneAssetDropdown() {
   const sel = document.getElementById("scene-asset-select");
+  if (!sel) return;
   sel.innerHTML =
     state.assets
       .map((r) => {
@@ -587,6 +1237,7 @@ function populateSceneAssetDropdown() {
         return `<option value="${esc(ref)}">${esc(ref)} (${esc(r.latest_version.qa_grade)})</option>`;
       })
       .join("") || `<option value="">暂无已入库资产</option>`;
+
   if (state.sceneObjects.length === 0 && state.assets.length > 0) {
     const firstRef = `${state.assets[0].asset.asset_id}@${state.assets[0].latest_version.semver}`;
     state.sceneObjects = [
@@ -606,7 +1257,7 @@ function populateSceneAssetDropdown() {
 function addSceneObjectRow() {
   const ref = document.getElementById("scene-asset-select").value;
   if (!ref) {
-    showToast("仓库暂无可用资产");
+    showToast("仓库暂无可用资产，请先完成入库");
     return;
   }
   const inst = document.getElementById("scene-inst-id").value.trim() || `obj_${state.sceneObjects.length + 1}`;
@@ -635,37 +1286,36 @@ function addSceneObjectRow() {
   renderSceneObjectsTable();
 }
 
-function removeSceneObject(idx) {
-  state.sceneObjects.splice(idx, 1);
-  renderSceneObjectsTable();
-}
-
 function renderSceneObjectsTable() {
   const box = document.getElementById("scene-objects-list");
+  if (!box) return;
   if (state.sceneObjects.length === 0) {
-    box.innerHTML = `<div style="color:var(--text-muted); font-size:12px;">请至少向场景中添加 1 个资产实例</div>`;
+    box.innerHTML = `<div class="empty-hint">请至少向场景清单中添加 1 个资产实例。</div>`;
     return;
   }
   box.innerHTML = `
-    <table>
-      <thead><tr><th>Instance</th><th>引用资产</th><th>XYZ (m)</th><th>语义 / Affordance</th><th></th></tr></thead>
-      <tbody>
-        ${state.sceneObjects
-          .map(
-            (o, idx) => `<tr>
-              <td class="mono">${esc(o.instance_id)}</td>
-              <td class="mono">${esc(o.asset_ref)}</td>
-              <td class="mono">[${o.pose_xyz_m.join(", ")}]</td>
-              <td>${esc(o.semantic_class)} (${esc(o.affordance.join("/"))})</td>
-              <td><button class="btn btn-danger btn-sm" onclick="removeSceneObject(${idx})">移除</button></td>
-            </tr>`
-          )
-          .join("")}
-      </tbody>
-    </table>`;
+    <div class="table-wrapper" tabindex="0" role="region" aria-label="待组装场景物体清单">
+      <table>
+        <thead><tr><th scope="col">实例名</th><th scope="col">引用资产</th><th scope="col">位姿 XYZ (m)</th><th scope="col">语义与操作标签</th><th scope="col">操作</th></tr></thead>
+        <tbody>
+          ${state.sceneObjects
+            .map(
+              (o, idx) => `<tr>
+                <th scope="row" class="mono">${esc(o.instance_id)}</th>
+                <td class="mono">${esc(o.asset_ref)}</td>
+                <td class="mono">[${o.pose_xyz_m.join(", ")}]</td>
+                <td>${esc(o.semantic_class)} (${esc(o.affordance.join("/"))})</td>
+                <td><button type="button" class="btn btn-danger btn-sm" data-action="remove-scene-obj" data-index="${idx}" aria-label="移除实例 ${esc(o.instance_id)}">移除</button></td>
+              </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
 }
 
-async function submitAssembleScene() {
+async function submitAssembleScene(event) {
+  if (event) event.preventDefault();
   if (state.sceneObjects.length === 0) {
     showToast("请先添加至少一个场景物体实例");
     return;
@@ -684,17 +1334,17 @@ async function submitAssembleScene() {
   });
   const data = await res.json();
   if (!res.ok) {
-    out.innerHTML = `<span style="color:var(--red);">组装失败: ${esc(data.detail)}</span>`;
+    out.innerHTML = `<div class="alert-banner alert-danger">场景组装失败：${esc(data.detail)}</div>`;
     return;
   }
   const sid = data.scene_manifest.scene_id;
   out.innerHTML = `
-    <div style="background:var(--green-bg); border:1px solid rgba(34,197,94,0.4); border-radius:8px; padding:10px;">
-      <strong>✅ 场景组装成功: ${esc(sid)}</strong> (${data.scene_manifest.objects.length} 个实例)
-      <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
-        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene.usda" download>下载 OpenUSD (scene.usda)</a>
-        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene.xml" download>下载 MuJoCo (scene.xml)</a>
-        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene_manifest.json" target="_blank">查看 scene_manifest.json</a>
+    <div class="alert-banner alert-success">
+      <div><strong>场景组装完成：${esc(sid)}</strong>（共 ${data.scene_manifest.objects.length} 个实例）</div>
+      <div class="btn-group">
+        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene.usda" download>下载 OpenUSD</a>
+        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene.xml" download>下载 MuJoCo</a>
+        <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(sid)}/file/scene_manifest.json" target="_blank" rel="noopener">查看场景清单 JSON</a>
       </div>
     </div>`;
   loadAssembledScenes();
@@ -704,387 +1354,24 @@ async function loadAssembledScenes() {
   const res = await fetch("/api/scenes");
   if (!res.ok) return;
   const scenes = await res.json();
-  document.getElementById("scenes-history-list").innerHTML =
+  const box = document.getElementById("scenes-history-list");
+  if (!box) return;
+  box.innerHTML =
     scenes
       .map(
         (s) => `
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
-        <span><strong class="mono">${esc(s.scene_id)}</strong> (${(s.objects || []).length} 物体)</span>
-        <span style="display:flex; gap:6px;">
-          <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(s.scene_id)}/file/scene.usda" download>USD</a>
-          <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(s.scene_id)}/file/scene.xml" download>MJCF</a>
+      <div style="display:flex; justify-content:space-between; align-items:center; padding-block:0.5rem; border-block-end:1px solid var(--border-subtle); gap:0.5rem;">
+        <span><strong class="mono">${esc(s.scene_id)}</strong> <span style="color:var(--text-muted); font-size:0.75rem;">(${(s.objects || []).length} 个物体)</span></span>
+        <span class="btn-group">
+          <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(s.scene_id)}/file/scene.usda" download aria-label="下载 ${esc(s.scene_id)} USD">USD</a>
+          <a class="btn btn-secondary btn-sm" href="/api/scenes/${encodeURIComponent(s.scene_id)}/file/scene.xml" download aria-label="下载 ${esc(s.scene_id)} MJCF">MJCF</a>
         </span>
       </div>`
       )
-      .join("") || `<div style="color:var(--text-dim); font-size:12px;">尚无历史组装场景</div>`;
+      .join("") || `<div class="empty-hint">暂无已生成的组装场景包</div>`;
 }
 
-/* ==================== 资产总仓 (Warehouse Cards & Table) ==================== */
-function setWarehouseLayout(mode) {
-  state.warehouseLayout = mode;
-  document.getElementById("wh-mode-cards").classList.toggle("active", mode === "cards");
-  document.getElementById("wh-mode-table").classList.toggle("active", mode === "table");
-  document.getElementById("wh-cards-container").style.display = mode === "cards" ? "grid" : "none";
-  document.getElementById("wh-table-container").style.display = mode === "table" ? "block" : "none";
-}
-
-function resetAssetFilters() {
-  ["f-search", "f-category", "f-grade", "f-articulated", "f-hulls", "f-faces", "f-min-score"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = "";
-  });
-  loadAssets();
-}
-
-function renderAssetCardHtml(r) {
-  const aid = r.asset.asset_id;
-  const ver = r.latest_version.semver;
-  const thumbUrl = `/api/assets/${encodeURIComponent(aid)}/versions/${encodeURIComponent(ver)}/previews/iso.png`;
-  const fallbackUrl = `/api/assets/${encodeURIComponent(aid)}/versions/${encodeURIComponent(ver)}/previews/front.png`;
-  return `
-    <div class="asset-card">
-      <div class="asset-thumb" onclick="inspectAsset('${esc(aid)}', '${esc(ver)}')" style="cursor:pointer;">
-        <img src="${thumbUrl}" onerror="this.onerror=null;this.src='${fallbackUrl}';" alt="${esc(aid)}" />
-        <div class="asset-thumb-badges">
-          <span class="badge status-${esc(r.latest_version.lifecycle_status)}">${esc(r.latest_version.lifecycle_status)}</span>
-          <span class="badge grade-${esc(r.latest_version.qa_grade)}">${esc(r.latest_version.qa_grade)} · ${r.latest_version.qa_score.toFixed(1)}</span>
-        </div>
-      </div>
-      <div class="asset-body">
-        <div style="display:flex; justify-content:space-between; align-items:baseline;">
-          <strong class="mono" style="font-size:14px;">${esc(aid)}</strong>
-          <span class="mono" style="color:var(--accent);">v${esc(ver)} (${r.version_count}版)</span>
-        </div>
-        <div class="asset-meta-row">
-          <span>${esc(r.asset.category)} · ${r.asset.is_articulated ? "可动关节" : "刚体"}</span>
-          <span class="mono">${r.latest_version.visual_faces} faces / ${r.latest_version.collision_hulls} hulls</span>
-        </div>
-        <div class="asset-actions">
-          <button class="btn btn-primary btn-sm" style="flex:1;" onclick="inspectAsset('${esc(aid)}', '${esc(ver)}')">🔬 3D 检视</button>
-          <button class="btn btn-secondary btn-sm" onclick="openDiff('${esc(aid)}')">版本树</button>
-          <button class="btn btn-secondary btn-sm" onclick="prefillSample('${esc(aid)}', '${esc(ver)}')">切片</button>
-        </div>
-      </div>
-    </div>`;
-}
-
-async function loadAssets() {
-  const p = new URLSearchParams();
-  const map = {
-    search: "f-search",
-    category: "f-category",
-    qa_grade: "f-grade",
-    is_articulated: "f-articulated",
-    max_convex_hulls: "f-hulls",
-    max_faces: "f-faces",
-    min_score: "f-min-score",
-  };
-  Object.entries(map).forEach(([param, id]) => {
-    const val = document.getElementById(id)?.value?.trim();
-    if (val) p.set(param, val);
-  });
-
-  const res = await fetch("/api/assets?" + p.toString());
-  if (!res.ok) return;
-  const rows = await res.json();
-  if (p.toString() === "") {
-    state.assets = rows;
-    document.getElementById("nav-asset-count").textContent = rows.length;
-  }
-
-  document.getElementById("wh-cards-container").innerHTML =
-    rows.map(renderAssetCardHtml).join("") ||
-    `<div class="card" style="grid-column:1/-1; color:var(--text-muted);">未匹配到符合筛选条件的资产。</div>`;
-
-  document.getElementById("assets-tbody").innerHTML =
-    rows
-      .map(
-        (r) => `
-      <tr>
-        <td class="mono"><strong>${esc(r.asset.asset_id)}</strong><br/><span style="color:var(--text-muted)">${esc(r.asset.name)}</span></td>
-        <td>${esc(r.asset.category)} · ${r.asset.is_articulated ? "可动关节" : "刚体"}</td>
-        <td class="mono">v${esc(r.latest_version.semver)} (${r.version_count}版)</td>
-        <td><span class="badge status-${esc(r.latest_version.lifecycle_status)}">${esc(r.latest_version.lifecycle_status)}</span></td>
-        <td><span class="badge grade-${esc(r.latest_version.qa_grade)}">${esc(r.latest_version.qa_grade)}</span> ${r.latest_version.qa_score.toFixed(1)}</td>
-        <td class="mono">${r.latest_version.visual_faces} faces / ${r.latest_version.collision_hulls} hulls</td>
-        <td style="display:flex; gap:6px;">
-          <button class="btn btn-primary btn-sm" onclick="inspectAsset('${esc(r.asset.asset_id)}', '${esc(r.latest_version.semver)}')">3D 报告</button>
-          <button class="btn btn-secondary btn-sm" onclick="openDiff('${esc(r.asset.asset_id)}')">版本</button>
-          <button class="btn btn-secondary btn-sm" onclick="prefillSample('${esc(r.asset.asset_id)}', '${esc(r.latest_version.semver)}')">切片</button>
-        </td>
-      </tr>`
-      )
-      .join("") || `<tr><td colspan="7" style="color:var(--text-muted);">暂无入库资产</td></tr>`;
-}
-
-/* ==================== 三维检视与五维质量中心 (Inspector) ==================== */
-async function inspectAsset(assetId, semver) {
-  switchView("inspector");
-  await populateAssetSelectors(false, assetId, semver);
-  await loadQualityDetail();
-}
-
-async function populateAssetSelectors(autoLoadFirst = false, targetAsset = null, targetVer = null) {
-  if (state.assets.length === 0) await loadAssets();
-  const assetSel = document.getElementById("q-asset-select");
-  assetSel.innerHTML =
-    state.assets.map((r) => `<option value="${esc(r.asset.asset_id)}">${esc(r.asset.asset_id)} (${esc(r.asset.category)})</option>`).join("") ||
-    `<option value="">暂无资产</option>`;
-  if (targetAsset) assetSel.value = targetAsset;
-  await onInspectorAssetChanged(targetVer, autoLoadFirst);
-}
-
-async function onInspectorAssetChanged(preferredVer = null, autoLoad = true) {
-  const assetId = document.getElementById("q-asset-select").value;
-  const verSel = document.getElementById("q-semver-select");
-  if (!assetId) {
-    verSel.innerHTML = "";
-    return;
-  }
-  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
-  if (!res.ok) return;
-  const versions = await res.json();
-  verSel.innerHTML = versions
-    .map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)} · ${esc(v.qa_grade)})</option>`)
-    .join("");
-  if (preferredVer) verSel.value = preferredVer;
-  if (autoLoad) await loadQualityDetail();
-}
-
-async function loadQualityDetail() {
-  const assetId = document.getElementById("q-asset-select").value;
-  const semver = document.getElementById("q-semver-select").value;
-  if (!assetId || !semver) return;
-
-  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}`);
-  if (!res.ok) return;
-  const data = await res.json();
-  state.currentDetail = { assetId, semver, data };
-
-  const m = data.manifest;
-  const qr = data.quality_report;
-
-  // 1. 3D Model Viewer + 物理指标角标
-  const glbPath = m.exports?.visual_glb;
-  const rrdEntry = (m.files || []).find((f) => f.path.endsWith(".rrd"));
-  document.getElementById("inspector-3d-links").innerHTML = `
-    ${m.exports?.usd ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.usd}" download>下载 USD</a>` : ""}
-    ${m.exports?.urdf ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.urdf}" download>下载 URDF</a>` : ""}
-    ${m.exports?.mjcf ? `<a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${m.exports.mjcf}" download>下载 MJCF</a>` : ""}
-    ${rrdEntry ? `<a class="btn btn-secondary btn-sm" style="color:var(--green);" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${rrdEntry.path}" download>Rerun 物理回放 (.rrd)</a>` : ""}
-  `;
-
-  const bbox = (m.metadata?.bounding_box_m || [0, 0, 0]).map((v) => Number(v).toFixed(3)).join(" × ");
-  document.getElementById("inspector-viewer-stage").innerHTML = glbPath
-    ? `<div style="position:relative; background:#050811; border:1px solid var(--border); border-radius:10px; overflow:hidden;">
-        <model-viewer src="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${glbPath}" camera-controls auto-rotate shadow-intensity="1" style="width:100%; height:340px; background:radial-gradient(circle,#172033 0%,#050811 100%);"></model-viewer>
-        <div style="position:absolute; bottom:10px; left:12px; right:12px; display:flex; justify-content:space-between; pointer-events:none; font-size:11.5px; color:var(--text-muted);">
-          <span style="background:rgba(7,11,20,0.82); padding:3px 8px; border-radius:6px;">包围盒: ${bbox} m (Z-up)</span>
-          <span style="background:rgba(7,11,20,0.82); padding:3px 8px; border-radius:6px;">估算质量: ${Number(m.physics?.total_mass_kg || 0).toFixed(3)} kg (${esc(m.physics?.material_name)})</span>
-        </div>
-      </div>`
-    : `<div style="color:var(--text-muted); padding:24px;">当前版本未包含 GLB 视觉网格</div>`;
-
-  const views = Object.keys(m.exports?.previews || {});
-  document.getElementById("preview-gallery").innerHTML =
-    views
-      .map(
-        (v) => `
-      <div class="preview-item">
-        <a href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/previews/${encodeURIComponent(v)}.png" target="_blank">
-          <img src="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/previews/${encodeURIComponent(v)}.png" alt="${esc(v)}" />
-        </a>
-        <div class="mono" style="color:var(--text-muted); margin-top:4px;">${esc(v)}</div>
-      </div>`
-      )
-      .join("") || `<div style="grid-column:1/-1; color:var(--text-muted); font-size:12px;">未生成渲染预览图 (--skip-render)</div>`;
-
-  // 2. 五维评分仪表
-  document.getElementById("inspector-grade-badge").innerHTML = `<span class="badge grade-${esc(qr.quality_grade)}" style="font-size:13px; padding:4px 12px;">${esc(qr.overall_status)} · ${esc(qr.quality_grade)} 级 (${qr.quality_score} / 100)</span>`;
-
-  const ba = qr.before_after_comparison;
-  document.getElementById("inspector-ba-cards").innerHTML = `
-    <div class="grid-3" style="gap:10px;">
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">坐标系对齐</div>
-        <div class="mono" style="font-weight:700; margin-top:3px;">${esc(ba.coordinate_system.before)} → <span style="color:var(--accent);">${esc(ba.coordinate_system.after)}</span></div>
-      </div>
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">三角面精简 (${ba.visual_faces.reduction_pct}%)</div>
-        <div class="mono" style="font-weight:700; margin-top:3px;">${ba.visual_faces.before} → <span style="color:var(--green);">${ba.visual_faces.after}</span></div>
-      </div>
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">悬浮噪点剔除</div>
-        <div class="mono" style="font-weight:700; margin-top:3px;">剔除 ${ba.floating_components.removed} 块 (${ba.floating_components.before}→${ba.floating_components.after})</div>
-      </div>
-    </div>`;
-
-  const d = qr.dimensions;
-  const dimSpecs = [
-    ["1. 几何与拓扑 (Geometry · 25%)", d.geometry.score, d.geometry.status, `清洗后面数 ${d.geometry.cleaned_faces} · 退化面 ${d.geometry.degenerate_faces} · 底面 Z 偏移 ${d.geometry.z_min_offset_m}m`],
-    ["2. 材质与跨平台兼容 (Compatibility · 20%)", d.compatibility.score, d.compatibility.status, `缺图 ${d.compatibility.missing_textures} · 绝对路径残留 ${d.compatibility.absolute_paths_found} · Linux 大小写失配 ${d.compatibility.linux_case_mismatches}`],
-    ["3. 碰撞体保真度 (Collision · 20%)", d.collision.score, d.collision.status, `CoACD 凸包数 ${d.collision.convex_hulls} · 碰撞总顶点 ${d.collision.total_collision_vertices} · 体积偏差 ${d.collision.volume_diff_pct}%`],
-    ["4. 物理仿真冒烟 (MuJoCo Smoke · 25%)", d.physics_smoke.score, d.physics_smoke.status, `${d.physics_smoke.sim_steps} 步测试 · 峰值速度 ${d.physics_smoke.max_vel_mps} m/s · 最低 Z=${d.physics_smoke.min_z_m} m`],
-    ["5. 交付文档一致性 (Doc Parity · 10%)", d.doc_parity.score, d.doc_parity.status, `核验文件 ${d.doc_parity.verified_files_count} 个 · SHA-256 失配 ${d.doc_parity.hash_mismatches}`],
-  ];
-  document.getElementById("inspector-5d-bars").innerHTML = dimSpecs
-    .map(
-      ([label, score, st, detail]) => `
-      <div class="dim-row">
-        <div class="dim-head">
-          <span>${esc(label)}</span>
-          <span><span class="badge ${st === "PASS" ? "badge-pass" : "badge-fail"}">${esc(st)}</span> <strong class="mono">${score}</strong></span>
-        </div>
-        <div class="progress-track"><div class="progress-fill" style="width:${score}%;"></div></div>
-        <div class="dim-metrics">${esc(detail)}</div>
-      </div>`
-    )
-    .join("");
-
-  const issues = [...(qr.blocking_issues || []), ...(qr.warnings || [])];
-  document.getElementById("inspector-issues-box").innerHTML = issues.length
-    ? issues
-        .map(
-          (i) => `<div style="font-size:12px; padding:6px 10px; border-radius:6px; margin-bottom:6px; background:${i.severity === "BLOCKING" ? "var(--red-bg)" : "var(--amber-bg)"};">[${esc(i.severity)}] <strong>${esc(i.code)}</strong>: ${esc(i.message)}</div>`
-        )
-        .join("")
-    : `<div style="font-size:12px; color:var(--green);">✓ 零阻断缺陷，零异常告警，满足黄金交付准入标准。</div>`;
-
-  // 3. 底部文件树与辅助文档
-  document.getElementById("insp-tab-files").innerHTML = `
-    <table>
-      <thead><tr><th>包内相对路径</th><th>格式</th><th>大小 (KB)</th><th>SHA-256 内容寻址指纹</th><th>下载</th></tr></thead>
-      <tbody>
-        ${(m.files || [])
-          .map(
-            (f) => `<tr>
-              <td class="mono">${esc(f.path)}</td>
-              <td class="mono">${esc(f.format)}</td>
-              <td class="mono">${(f.size_bytes / 1024).toFixed(1)} KB</td>
-              <td class="mono" style="color:var(--text-muted);">${esc(f.sha256.slice(0, 20))}...</td>
-              <td><a class="btn btn-secondary btn-sm" href="/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/file/${f.path}" download>下载</a></td>
-            </tr>`
-          )
-          .join("")}
-      </tbody>
-    </table>`;
-
-  document.getElementById("qr-json-output").textContent = JSON.stringify({ manifest: m, quality_report: qr }, null, 2);
-  document.getElementById("insp-html-iframe").src = `/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/aux/QUALITY_REPORT.html`;
-
-  const readmeRes = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/aux/DELIVERY_README.md`);
-  if (readmeRes.ok) {
-    document.getElementById("insp-readme-content").textContent = await readmeRes.text();
-  }
-}
-
-function jumpToSliceFromInspector() {
-  if (!state.currentDetail) return;
-  prefillSample(state.currentDetail.assetId, state.currentDetail.semver);
-}
-
-/* ==================== 版本演进树与跨版本 Diff ==================== */
-async function openDiff(assetId) {
-  switchView("diff");
-  await populateDiffSelectors(assetId);
-}
-
-async function populateDiffSelectors(preferredAsset = null) {
-  if (state.assets.length === 0) await loadAssets();
-  const sel = document.getElementById("d-asset-select");
-  sel.innerHTML =
-    state.assets.map((r) => `<option value="${esc(r.asset.asset_id)}">${esc(r.asset.asset_id)} (${r.version_count} 个版本)</option>`).join("") ||
-    `<option value="">暂无资产</option>`;
-  if (preferredAsset) sel.value = preferredAsset;
-  await loadVersions();
-}
-
-async function loadVersions() {
-  const assetId = document.getElementById("d-asset-select").value;
-  if (!assetId) return;
-  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
-  if (!res.ok) return;
-  const versions = await res.json();
-
-  document.getElementById("versions-tbody").innerHTML = versions
-    .map(
-      (v) => `
-      <tr>
-        <td class="mono"><strong>v${esc(v.semver)}</strong></td>
-        <td class="mono">${v.parent_semver ? "v" + esc(v.parent_semver) : "-"}</td>
-        <td><span class="badge status-${esc(v.lifecycle_status)}">${esc(v.lifecycle_status)}</span></td>
-        <td><span class="badge grade-${esc(v.qa_grade)}">${esc(v.qa_grade)}</span> ${v.qa_score.toFixed(1)}</td>
-        <td style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button class="btn btn-secondary btn-sm" onclick="inspectAsset('${esc(assetId)}','${esc(v.semver)}')">检视</button>
-          ${v.lifecycle_status === "VERIFIED" ? `<button class="btn btn-primary btn-sm" onclick="setStatus('${esc(assetId)}','${esc(v.semver)}','PUBLISHED')">晋升 PUBLISHED</button>` : ""}
-          ${v.lifecycle_status !== "DEPRECATED" ? `<button class="btn btn-danger btn-sm" onclick="setStatus('${esc(assetId)}','${esc(v.semver)}','DEPRECATED')">废弃</button>` : ""}
-        </td>
-      </tr>`
-    )
-    .join("");
-
-  const opts = versions.map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)})</option>`).join("");
-  document.getElementById("d-from-ver").innerHTML = opts;
-  document.getElementById("d-to-ver").innerHTML = opts;
-  if (versions.length >= 2) {
-    document.getElementById("d-from-ver").value = versions[1].semver;
-    document.getElementById("d-to-ver").value = versions[0].semver;
-    await runDiff();
-  } else if (versions.length === 1) {
-    document.getElementById("diff-delta-cards").innerHTML = "";
-    document.getElementById("diff-output").textContent = versions[0].changelog_md || "当前资产仅有单个初始版本 v" + versions[0].semver;
-  }
-}
-
-async function setStatus(assetId, semver, targetStatus) {
-  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(semver)}/status`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target_status: targetStatus }),
-  });
-  if (!res.ok) {
-    showToast("状态流转失败: " + (await res.text()));
-    return;
-  }
-  showToast(`${assetId} v${semver} 已流转为 ${targetStatus}`);
-  await loadVersions();
-  await loadAssets();
-}
-
-async function runDiff() {
-  const assetId = document.getElementById("d-asset-select").value;
-  const fromVer = document.getElementById("d-from-ver").value;
-  const toVer = document.getElementById("d-to-ver").value;
-  if (!assetId || !fromVer || !toVer) return;
-  const res = await fetch(
-    `/api/assets/${encodeURIComponent(assetId)}/diff?from_ver=${encodeURIComponent(fromVer)}&to_ver=${encodeURIComponent(toVer)}`
-  );
-  const data = await res.json();
-  if (!res.ok) {
-    document.getElementById("diff-output").textContent = data.detail || "Diff 失败";
-    return;
-  }
-  const df = data.diff;
-  const fmtDelta = (n, unit = "") => (n > 0 ? `+${n}${unit}` : `${n}${unit}`);
-  document.getElementById("diff-delta-cards").innerHTML = `
-    <div class="grid-3" style="gap:10px;">
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">三角面数变化</div>
-        <div class="mono" style="font-size:15px; font-weight:700;">${fmtDelta(df.faces_delta)} faces</div>
-      </div>
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">碰撞凸包变化</div>
-        <div class="mono" style="font-size:15px; font-weight:700;">${fmtDelta(df.hulls_delta)} hulls</div>
-      </div>
-      <div style="background:var(--bg-sidebar); border:1px solid var(--border); border-radius:8px; padding:10px;">
-        <div style="font-size:11px; color:var(--text-muted);">五维质量分变化</div>
-        <div class="mono" style="font-size:15px; font-weight:700; color:var(--accent);">${fmtDelta(Number(df.qa_score_delta).toFixed(2))} 分</div>
-      </div>
-    </div>`;
-  document.getElementById("diff-output").textContent = data.changelog_md;
-}
-
-/* ==================== Sample 定制切片与客户交付台账 ==================== */
+/* ==================== 步骤 7: 定制切片与交付 ==================== */
 async function loadProfiles() {
   const res = await fetch("/api/profiles");
   if (!res.ok) return;
@@ -1099,31 +1386,31 @@ function renderProfileCards() {
   const box = document.getElementById("profile-cards-box");
   if (!box) return;
   box.innerHTML = state.profiles
-    .map(
-      (p) => `
-      <div class="profile-card ${p.profile_id === state.selectedProfileId ? "selected" : ""}" onclick="selectProfileCard('${esc(p.profile_id)}')">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong>${esc(p.display_name)}</strong>
+    .map((p) => {
+      const checked = p.profile_id === state.selectedProfileId;
+      const radioId = `profile-radio-${p.profile_id}`;
+      return `
+      <label class="profile-card ${checked ? "selected" : ""}" for="${esc(radioId)}">
+        <span class="profile-card-head">
+          <span class="profile-card-title">
+            <input type="radio" id="${esc(radioId)}" name="profile_id" value="${esc(p.profile_id)}" ${checked ? "checked" : ""} />
+            <span>${esc(p.display_name)}</span>
+          </span>
           <span class="badge status-PUBLISHED">${esc(p.coordinate_system)}</span>
-        </div>
-        <div class="mono" style="color:var(--accent); margin:4px 0;">ID: ${esc(p.profile_id)}</div>
-        <div style="font-size:12px; color:var(--text-muted);">
-          格式: ${esc((p.required_formats || []).join(", "))}<br/>
-          预算: ≤${p.target_faces} faces / ≤${p.max_convex_hulls} hulls
-        </div>
-      </div>`
-    )
+        </span>
+        <span class="mono" style="color:var(--brand); font-size:0.75rem;">${esc(p.profile_id)}</span>
+        <span style="font-size:0.75rem; color:var(--text-muted);">
+          格式：${esc((p.required_formats || []).join(", "))}<br/>
+          预算：≤${p.target_faces} 面 / ≤${p.max_convex_hulls} 凸包
+        </span>
+      </label>`;
+    })
     .join("");
   updateSampleCliPreview();
 }
 
-function selectProfileCard(profileId) {
-  state.selectedProfileId = profileId;
-  renderProfileCards();
-}
-
 async function prefillSample(assetId, semver) {
-  switchView("samples");
+  switchView("samples", { moveFocus: true });
   await populateSampleSelectors(assetId, semver);
 }
 
@@ -1148,7 +1435,7 @@ async function onSampleAssetChanged(preferredVer = null) {
   if (!res.ok) return;
   const versions = (await res.json()).filter((v) => v.lifecycle_status !== "DEPRECATED");
   verSel.innerHTML = versions.map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)})</option>`).join("");
-  if (preferredVer) verSel.value = preferredVer;
+  if (preferredVer && typeof preferredVer === "string") verSel.value = preferredVer;
   updateSampleCliPreview();
 }
 
@@ -1164,7 +1451,8 @@ function updateSampleCliPreview() {
   if (el) el.textContent = cmd;
 }
 
-async function exportSample() {
+async function exportSample(event) {
+  if (event) event.preventDefault();
   const payload = {
     asset_id: document.getElementById("s-asset-select").value,
     semver: document.getElementById("s-semver-select").value,
@@ -1174,7 +1462,7 @@ async function exportSample() {
     purpose: document.getElementById("s-purpose").value.trim() || "POC售前测试",
   };
   const box = document.getElementById("sample-export-status");
-  box.innerHTML = `<span style="color:var(--accent);">⏳ 正在物化快照、转换规格并执行 Gate C 文档反查...</span>`;
+  box.innerHTML = `<div class="alert-banner alert-warning">正在物化快照、转换规格并执行 Gate C 文档核验...</div>`;
   const res = await fetch("/api/samples/export", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1182,23 +1470,26 @@ async function exportSample() {
   });
   const data = await res.json();
   if (!res.ok) {
-    box.innerHTML = `<span style="color:var(--red);">❌ 切片失败: ${esc(data.detail)}</span>`;
+    box.innerHTML = `<div class="alert-banner alert-danger">切片失败：${esc(data.detail)}</div>`;
     return;
   }
   const warnHtml = (data.warnings || []).length
-    ? `<div style="color:var(--amber); font-size:12px; margin-top:4px;">提示: ${esc(data.warnings.join(" | "))}</div>`
+    ? `<div style="color:var(--warning); font-size:0.75rem; margin-block-start:0.25rem;">提示：${esc(data.warnings.join(" | "))}</div>`
     : "";
   box.innerHTML = `
-    <div style="background:var(--green-bg); border:1px solid rgba(34,197,94,0.4); border-radius:8px; padding:10px 14px;">
-      <strong>✅ Sample 切片打包完成: <code class="mono">${esc(data.sample.sample_id)}</code></strong>
-      · <a class="btn btn-primary btn-sm" href="/api/samples/${encodeURIComponent(data.sample.sample_id)}/download" style="margin-left:8px;">⬇ 点击下载 .tar.gz</a>
-      ${warnHtml}
+    <div class="alert-banner alert-success">
+      <div>
+        <strong>定制切片打包完成：<code class="mono">${esc(data.sample.sample_id)}</code></strong>
+        ${warnHtml}
+      </div>
+      <a class="btn btn-primary btn-sm" href="/api/samples/${encodeURIComponent(data.sample.sample_id)}/download">下载 .tar.gz</a>
     </div>`;
   await loadDeliveries();
   await loadOverview();
 }
 
-async function loadDeliveries() {
+async function loadDeliveries(event) {
+  if (event) event.preventDefault();
   const client = document.getElementById("dlv-filter-client")?.value?.trim() || "";
   const q = client ? `?client_name=${encodeURIComponent(client)}` : "";
   const res = await fetch("/api/deliveries" + q);
@@ -1209,17 +1500,150 @@ async function loadDeliveries() {
       .map(
         (r) => `
       <tr>
-        <td class="mono">${esc(r.delivery_id)}</td>
+        <th scope="row" class="mono">${esc(r.delivery_id)}</th>
         <td><strong>${esc(r.client_name)}</strong></td>
         <td class="mono">${esc(r.asset_id)} v${esc(r.semver)}</td>
         <td class="mono">${esc(r.client_profile)}</td>
         <td>${esc(r.purpose)}</td>
         <td>${r.doc_gate_verified ? '<span class="badge badge-pass">PASS</span>' : '<span class="badge badge-fail">FAIL</span>'}</td>
-        <td class="mono" title="${esc(r.archive_sha256)}">${esc(r.archive_sha256.slice(0, 14))}...</td>
-        <td><a class="btn btn-secondary btn-sm" href="/api/samples/${encodeURIComponent(r.sample_id)}/download">下载 .tar.gz</a></td>
+        <td class="mono">${esc(r.archive_sha256.slice(0, 14))}...</td>
+        <td><a class="btn btn-secondary btn-sm" href="/api/samples/${encodeURIComponent(r.sample_id)}/download" aria-label="下载交付单 ${esc(r.delivery_id)} 归档包">下载 .tar.gz</a></td>
       </tr>`
       )
-      .join("") || `<tr><td colspan="8" style="color:var(--text-muted);">暂无客户交付记录（在上方填写「客户名称」并切片即可自动生成台账）</td></tr>`;
+      .join("") || `<tr><td colspan="8" class="empty-hint">暂无客户交付记录（在上方填写客户名称并导出样包后自动登记台账）</td></tr>`;
+}
+
+/* ==================== 全局事件委托与统一绑定 ==================== */
+function bindAllEvents() {
+  // 左侧导航切换
+  document.querySelectorAll("[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view, { moveFocus: true }));
+  });
+
+  // 全局跳转、复制与动态列表操作委托
+  document.addEventListener("click", (e) => {
+    const gotoBtn = e.target.closest("[data-goto-view]");
+    if (gotoBtn) {
+      switchView(gotoBtn.dataset.gotoView, { moveFocus: true });
+      return;
+    }
+
+    const copyBtn = e.target.closest("[data-copy-target]");
+    if (copyBtn) {
+      copyTextById(copyBtn.dataset.copyTarget);
+      return;
+    }
+
+    const actionEl = e.target.closest("[data-action]");
+    if (!actionEl) return;
+    const act = actionEl.dataset.action;
+    if (act === "inspect") {
+      inspectAsset(actionEl.dataset.assetId, actionEl.dataset.semver);
+    } else if (act === "diff") {
+      openDiff(actionEl.dataset.assetId);
+    } else if (act === "sample") {
+      prefillSample(actionEl.dataset.assetId, actionEl.dataset.semver);
+    } else if (act === "set-status") {
+      setStatus(actionEl.dataset.assetId, actionEl.dataset.semver, actionEl.dataset.status);
+    } else if (act === "remove-scene-obj") {
+      const idx = parseInt(actionEl.dataset.index, 10);
+      if (!Number.isNaN(idx)) {
+        state.sceneObjects.splice(idx, 1);
+        renderSceneObjectsTable();
+      }
+    }
+  });
+
+  // 缩略图加载失败自动切换备用视角图
+  document.addEventListener(
+    "error",
+    (e) => {
+      const img = e.target;
+      if (img instanceof HTMLImageElement && img.dataset.fallbackSrc && img.src !== img.dataset.fallbackSrc) {
+        const fb = img.dataset.fallbackSrc;
+        delete img.dataset.fallbackSrc;
+        img.src = fb;
+      }
+    },
+    true
+  );
+
+  // 顶栏按钮与任务抽屉
+  document.getElementById("jobs-pill-btn")?.addEventListener("click", () => toggleJobDrawer(true));
+  document.getElementById("btn-ov-open-jobs")?.addEventListener("click", () => toggleJobDrawer(true));
+  document.getElementById("btn-refresh-all")?.addEventListener("click", () => refreshAllData());
+
+  // 步骤 1: 生产表单与诊断工具
+  document.getElementById("run-preset-select")?.addEventListener("change", applyPresetInput);
+  ["run-input-path", "run-asset-id", "run-version", "run-faces"].forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener("input", () => {
+      el.removeAttribute("aria-invalid");
+      updateRunCliPreview();
+    });
+  });
+  ["run-category", "run-material", "run-crop-ground", "run-skip-render", "run-ingest", "run-publish"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", updateRunCliPreview);
+  });
+  document.getElementById("form-pipeline-run")?.addEventListener("submit", submitPipelineRun);
+  document.getElementById("btn-quick-sniff")?.addEventListener("click", quickSniffFromRunForm);
+  document.getElementById("form-tool-sniff")?.addEventListener("submit", runToolSniff);
+  document.getElementById("form-tool-doctor")?.addEventListener("submit", runToolDoctor);
+  document.getElementById("btn-tool-validate")?.addEventListener("click", runToolValidate);
+  document.getElementById("form-tool-wh-ingest")?.addEventListener("submit", runToolWarehouseIngest);
+
+  // 步骤 2: 批量产线
+  document.getElementById("form-batch-run")?.addEventListener("submit", submitBatchRun);
+
+  // 步骤 3: 资产总仓筛选与视图切换
+  document.getElementById("wh-mode-cards")?.addEventListener("click", () => setWarehouseLayout("cards"));
+  document.getElementById("wh-mode-table")?.addEventListener("click", () => setWarehouseLayout("table"));
+  document.getElementById("form-asset-filter")?.addEventListener("submit", loadAssets);
+  document.getElementById("btn-reset-filters")?.addEventListener("click", resetAssetFilters);
+  ["f-category", "f-grade", "f-articulated"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => loadAssets());
+  });
+
+  // 步骤 4: 三维检视与五维报告
+  document.getElementById("q-asset-select")?.addEventListener("change", () => onInspectorAssetChanged(null, true));
+  document.getElementById("q-semver-select")?.addEventListener("change", () => loadQualityDetail());
+  document.getElementById("btn-refresh-inspector")?.addEventListener("click", () => loadQualityDetail());
+  document.getElementById("btn-inspector-to-diff")?.addEventListener("click", () => {
+    if (state.currentDetail) openDiff(state.currentDetail.assetId);
+    else switchView("diff", { moveFocus: true });
+  });
+  document.getElementById("btn-inspector-to-slice")?.addEventListener("click", () => {
+    if (state.currentDetail) prefillSample(state.currentDetail.assetId, state.currentDetail.semver);
+    else switchView("samples", { moveFocus: true });
+  });
+
+  // 步骤 5: 版本演进与 Diff
+  document.getElementById("d-asset-select")?.addEventListener("change", () => loadVersions());
+  document.getElementById("form-diff")?.addEventListener("submit", runDiff);
+  document.getElementById("btn-refresh-versions")?.addEventListener("click", () => loadVersions());
+
+  // 步骤 6: 语义场景组装
+  document.getElementById("btn-add-scene-obj")?.addEventListener("click", addSceneObjectRow);
+  document.getElementById("form-scene-assemble")?.addEventListener("submit", submitAssembleScene);
+
+  // 步骤 7: 定制切片与台账
+  document.getElementById("profile-cards-box")?.addEventListener("change", (e) => {
+    if (e.target.name === "profile_id") {
+      state.selectedProfileId = e.target.value;
+      document.querySelectorAll("#profile-cards-box .profile-card").forEach((lbl) => {
+        const radio = lbl.querySelector('input[type="radio"]');
+        lbl.classList.toggle("selected", Boolean(radio && radio.checked));
+      });
+      updateSampleCliPreview();
+    }
+  });
+  document.getElementById("s-asset-select")?.addEventListener("change", () => onSampleAssetChanged());
+  document.getElementById("s-semver-select")?.addEventListener("change", updateSampleCliPreview);
+  document.getElementById("s-sample-type")?.addEventListener("change", updateSampleCliPreview);
+  document.getElementById("s-client")?.addEventListener("input", updateSampleCliPreview);
+  document.getElementById("s-purpose")?.addEventListener("input", updateSampleCliPreview);
+  document.getElementById("form-export-sample")?.addEventListener("submit", exportSample);
+  document.getElementById("form-delivery-search")?.addEventListener("submit", loadDeliveries);
 }
 
 /* ==================== 统一刷新与后台常驻同步 ==================== */
@@ -1228,10 +1652,13 @@ async function refreshAllData() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
+  setupTablists();
+  setupJobDrawer();
   setupDropzone();
+  bindAllEvents();
   await refreshAllData();
   ensureJobPolling();
-  // 每 12 秒静默同步一次仓库指标，终端执行 CLI 入库后无需手动刷新也能在页面看到新资产
+
   setInterval(() => {
     if (document.visibilityState === "visible") {
       if (state.currentView === "overview") loadOverview();

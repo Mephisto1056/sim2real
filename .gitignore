@@ -37,7 +37,13 @@ htmlcov/
 .env.local
 .vscode/
 .idea/
+.agents/
 .DS_Store
+
+# Internal notes & non-technical materials
+docs/01_JD详情与目标公司分析.md
+docs/03_面试演示剧本与验收清单.md
+docs/jd_images/
 
 # Runtime data & large artifacts
 warehouse_store/

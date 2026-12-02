@@ -56,7 +56,7 @@ flowchart TD
 - **前端与 CLI 完全对等互通**：Web 界面可执行粗模拖拽上传、全链路生产（`run`）、基线嗅探（`ingest`）、跨平台修复（`doctor`）、批量良率（`batch-run`）、多物体场景组装（`assemble-scene`）、三维 GLB 交互检视、版本演进 Diff 与 Sample 切片；在终端执行任意 `simdeliver` CLI 命令也会自动保活后台前端并实时同步同一数据库（PostgreSQL 16 优先，离线自动平滑回退本地持久化 SQLite）。
 
 ```bash
-cd /Users/liruoyu/code/sim2real
+cd sim2real
 source .venv/bin/activate
 
 # （可选）查看后台 Web 服务状态 / 手动启停 / 安装 macOS 登录开机自启
@@ -101,5 +101,5 @@ pytest
 
 ## 文档导航
 
-1. **[目标公司与岗位 JD 详情归档](./docs/01_JD详情与目标公司分析.md)**（含原始 JD 截图与匹配度拆解）
-2. **[系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)**（含五维质量报告规范、ER 数据库模型、CAS 版本控制设计与开发路线图）
+1. **[系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)**（含五维质量报告规范、ER 数据库模型、CAS 版本控制设计与开发路线图）
+2. **[流程与设计思路（汇报简版）](./docs/04_架构与流程思路精简版.md)**（大白话梳理前因后果、流程图与四个核心做法）

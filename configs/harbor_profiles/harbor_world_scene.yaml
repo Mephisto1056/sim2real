@@ -1,0 +1,12 @@
+profile_id: "harbor_world_scene"
+display_name: "Harbor 大题：多约束语义场景合成与物理排障 (面向世界模型/空间智能组)"
+task_archetype: "SCENE_SYNTHESIS"
+reward_mode_default: "dense"
+target_horizon_steps: 20
+agent_timeout_sec: 900
+verifier_timeout_sec: 180
+cpus: 4
+memory_mb: 8192
+allow_internet: false
+base_image: "genux/simdeliver-sandbox-base:v1"
+notes: "面向多模态与空间智能团队的多单品候选池组合、零穿模与 MuJoCo 沉降稳固度排障大题。"

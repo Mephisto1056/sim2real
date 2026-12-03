@@ -2,15 +2,19 @@
 模块名称：src/simdeliver/warehouse/orm.py
 
 功能概述：
-    - 定义引擎二 PostgreSQL 16（兼容 SQLite 单元测试）的 4 张核心 SQLAlchemy 2.0 ORM 表结构
-    - 包含 `assets`、`asset_versions`（联合唯一约束 + `JSONB` GIN 索引）、`samples_catalog` 与 `delivery_records`
+    - 定义引擎二 PostgreSQL 16（兼容 SQLite 单元测试与本地零配置启动）的 7 张核心 SQLAlchemy 2.0 ORM 表结构
+    - 包含资产底座表（`assets`、`asset_versions`）、Harbor 大题与回流表（`harbor_tasks`、`harbor_task_assets`、
+      `harbor_rollout_runs`）及商业交付与防撞题独占锁台账表（`samples_catalog`、`delivery_records`）
 
 对外接口清单 (Public Interfaces)：
     - Class `Base`: SQLAlchemy DeclarativeBase 基类
     - Class `AssetORM`: 资产主表（对应 `assets`）
     - Class `AssetVersionORM`: 不可变版本快照与质量报告表（对应 `asset_versions`）
-    - Class `SampleCatalogORM`: 黄金/客户定制 Sample 包目录表（对应 `samples_catalog`）
-    - Class `DeliveryRecordORM`: 客户交付溯源台账表（对应 `delivery_records`）
+    - Class `HarborTaskORM`: Harbor 综合大题主表（对应 `harbor_tasks`）
+    - Class `HarborTaskAssetORM`: 大题与资产版本 M:N 角色关联表（对应 `harbor_task_assets`）
+    - Class `HarborRolloutRunORM`: Harbor 沙箱执行、跑分与 ATIF 轨迹回流表（对应 `harbor_rollout_runs`）
+    - Class `SampleCatalogORM`: 静态切片与 Harbor 大题包统一挂牌目录表（对应 `samples_catalog`）
+    - Class `DeliveryRecordORM`: 客户交付溯源与独占锁台账表（对应 `delivery_records`）
 
 独立运行方式 (Standalone Execution)：
     纯库模块，通过 import 调用。
@@ -18,6 +22,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -42,9 +47,14 @@ __all__ = [
     "Base",
     "AssetORM",
     "AssetVersionORM",
+    "HarborTaskORM",
+    "HarborTaskAssetORM",
+    "HarborRolloutRunORM",
     "SampleCatalogORM",
     "DeliveryRecordORM",
 ]
+
+logger = logging.getLogger(__name__)
 
 # 生产环境 PostgreSQL 使用原生 JSONB 支持 GIN 倒排索引；无 Docker 单元测试回退到标准 JSON
 JSONB_COMPAT = JSON().with_variant(JSONB, "postgresql")
@@ -84,7 +94,7 @@ class AssetORM(Base):
 
 
 class AssetVersionORM(Base):
-    """不可变资产版本表 (`asset_versions`)，存储 SemVer 血缘、JSONB 快照与五维质量报告。"""
+    """不可变资产版本表 (`asset_versions`)，存储 SemVer 血缘、修前粗模引用与五维质量报告。"""
 
     __tablename__ = "asset_versions"
 
@@ -99,6 +109,7 @@ class AssetVersionORM(Base):
     parent_semver: Mapped[str | None] = mapped_column(String(32), nullable=True)
     lifecycle_status: Mapped[str] = mapped_column(String(32), nullable=False, default="VERIFIED", index=True)
     source_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    raw_source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     config_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     qa_grade: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     qa_score: Mapped[float] = mapped_column(Float, nullable=False)
@@ -114,6 +125,10 @@ class AssetVersionORM(Base):
         back_populates="asset_version",
         cascade="all, delete-orphan",
     )
+    harbor_links: Mapped[list[HarborTaskAssetORM]] = relationship(
+        "HarborTaskAssetORM",
+        back_populates="asset_version",
+    )
 
     __table_args__ = (
         # 多 Worker 并发入库时利用唯一约束彻底杜绝同资产同版本号竞态冲突
@@ -123,16 +138,121 @@ class AssetVersionORM(Base):
     )
 
 
+class HarborTaskORM(Base):
+    """Harbor 沙箱大题主表 (`harbor_tasks`)，管理题型、难度、分段 Rubric 与模型试跑区分度画像。"""
+
+    __tablename__ = "harbor_tasks"
+
+    task_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    semver: Mapped[str] = mapped_column(String(32), nullable=False, default="1.0.0")
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    task_archetype: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    difficulty_tier: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    target_horizon_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    source_origin: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    reward_mode_default: Mapped[str] = mapped_column(String(16), nullable=False, default="dense")
+    mutation_recipe_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB_COMPAT, nullable=True)
+    rubric_config_json: Mapped[dict[str, Any]] = mapped_column(JSONB_COMPAT, nullable=False)
+    oracle_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    benchmark_summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB_COMPAT, nullable=False, default=dict)
+    sft_trajectory_hashes: Mapped[list[str]] = mapped_column(JSONB_COMPAT, nullable=False, default=list)
+    task_snapshot_uri: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    asset_links: Mapped[list[HarborTaskAssetORM]] = relationship(
+        "HarborTaskAssetORM",
+        back_populates="task",
+        cascade="all, delete-orphan",
+    )
+    rollout_runs: Mapped[list[HarborRolloutRunORM]] = relationship(
+        "HarborRolloutRunORM",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="HarborRolloutRunORM.created_at.desc()",
+    )
+    samples: Mapped[list[SampleCatalogORM]] = relationship(
+        "SampleCatalogORM",
+        back_populates="harbor_task",
+    )
+
+    __table_args__ = (
+        Index("ix_harbor_tasks_benchmark_gin", "benchmark_summary_json", postgresql_using="gin"),
+    )
+
+
+class HarborTaskAssetORM(Base):
+    """Harbor 大题与仓库资产版本的 M:N 角色关联表 (`harbor_task_assets`)。"""
+
+    __tablename__ = "harbor_task_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("harbor_tasks.task_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    asset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    asset_ref: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    asset_role: Mapped[str] = mapped_column(String(32), nullable=False, default="RAW_TARGET", index=True)
+
+    task: Mapped[HarborTaskORM] = relationship("HarborTaskORM", back_populates="asset_links")
+    asset_version: Mapped[AssetVersionORM | None] = relationship(
+        "AssetVersionORM", back_populates="harbor_links"
+    )
+
+
+class HarborRolloutRunORM(Base):
+    """Harbor 沙箱执行、模型试跑与 ATIF 轨迹回流记录表 (`harbor_rollout_runs`)。"""
+
+    __tablename__ = "harbor_rollout_runs"
+
+    run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    task_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("harbor_tasks.task_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    run_purpose: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    agent_id: Mapped[str] = mapped_column(String(128), nullable=False, default="unknown_agent")
+    model_name: Mapped[str] = mapped_column(String(128), nullable=False, default="unknown_model", index=True)
+    reward_scalar: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    interaction_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    milestone_scores_json: Mapped[dict[str, Any]] = mapped_column(JSONB_COMPAT, nullable=False, default=dict)
+    trajectory_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    produced_asset_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("asset_versions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    task: Mapped[HarborTaskORM] = relationship("HarborTaskORM", back_populates="rollout_runs")
+
+
 class SampleCatalogORM(Base):
-    """黄金/客户定制 Sample 目录表 (`samples_catalog`)。"""
+    """黄金标准、客户静态切片与 Harbor 大题包统一挂牌目录表 (`samples_catalog`)。"""
 
     __tablename__ = "samples_catalog"
 
     sample_id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    asset_version_id: Mapped[uuid.UUID] = mapped_column(
+    asset_version_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("asset_versions.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+        index=True,
+    )
+    harbor_task_id: Mapped[str | None] = mapped_column(
+        String(128),
+        ForeignKey("harbor_tasks.task_id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     sample_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
@@ -143,7 +263,8 @@ class SampleCatalogORM(Base):
     delivery_readme_uri: Mapped[str] = mapped_column(String(512), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
-    asset_version: Mapped[AssetVersionORM] = relationship("AssetVersionORM", back_populates="samples")
+    asset_version: Mapped[AssetVersionORM | None] = relationship("AssetVersionORM", back_populates="samples")
+    harbor_task: Mapped[HarborTaskORM | None] = relationship("HarborTaskORM", back_populates="samples")
     deliveries: Mapped[list[DeliveryRecordORM]] = relationship(
         "DeliveryRecordORM",
         back_populates="sample",
@@ -152,7 +273,7 @@ class SampleCatalogORM(Base):
 
 
 class DeliveryRecordORM(Base):
-    """客户交付溯源台账表 (`delivery_records`)，支持按客户名与台账 ID 秒级回溯。"""
+    """客户交付溯源与模型厂商独占锁台账表 (`delivery_records`)，支持防撞题冲突校验。"""
 
     __tablename__ = "delivery_records"
 
@@ -165,6 +286,11 @@ class DeliveryRecordORM(Base):
     )
     client_name: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
     purpose: Mapped[str] = mapped_column(String(128), nullable=False)
+    exclusivity_scope: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PUBLIC_POC", index=True
+    )
+    exclusive_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    include_trajectories: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     doc_gate_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)

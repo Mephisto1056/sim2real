@@ -4,13 +4,13 @@
 功能概述：
     - 管理引擎二 SQLAlchemy 2.0 数据库连接池、Session 工厂与表结构初始化
     - 默认优先连接 PostgreSQL 16（支持原生 JSONB + GIN 索引），当未显式锁定 `DATABASE_URL` 且本地 PostgreSQL 未启动时，
-      自动平滑回退至本地持久化 SQLite 数据库，确保前端与 CLI 零配置开箱即用
+      自动平滑回退至本地持久化 SQLite 数据库，并对历史本地库执行幂等增量列补齐
 
 对外接口清单 (Public Interfaces)：
     - Func `resolve_database_url(database_url: str | None = None) -> tuple[str, bool]`: 解析可用数据库 URL 及是否触发回退
     - Func `create_db_engine(database_url: str | None = None) -> Engine`: 创建数据库引擎
     - Func `create_session_factory(engine: Engine) -> sessionmaker[Session]`: 创建事务会话工厂
-    - Func `init_db(engine: Engine) -> None`: 创建全部 ORM 表结构（若尚不存在）
+    - Func `init_db(engine: Engine) -> None`: 创建全部 ORM 表结构并幂等补齐增量列
 
 独立运行方式 (Standalone Execution)：
     纯库模块，通过 import 调用。
@@ -23,7 +23,7 @@ import os
 import socket
 from urllib.parse import urlparse
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from simdeliver.config import get_settings
@@ -39,6 +39,15 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DB_PROBE_TIMEOUT_S = 0.35
+
+# 针对本地已存在的旧版 SQLite/PostgreSQL 数据库执行轻量级幂等增量列升级，避免未跑 Alembic 时报缺列错误
+_ADDITIVE_COLUMN_DDL: tuple[tuple[str, str, str], ...] = (
+    ("asset_versions", "raw_source_sha256", "VARCHAR(64)"),
+    ("samples_catalog", "harbor_task_id", "VARCHAR(128)"),
+    ("delivery_records", "exclusivity_scope", "VARCHAR(32) NOT NULL DEFAULT 'PUBLIC_POC'"),
+    ("delivery_records", "exclusive_until", "TIMESTAMP"),
+    ("delivery_records", "include_trajectories", "BOOLEAN NOT NULL DEFAULT 0"),
+)
 
 
 def resolve_database_url(database_url: str | None = None) -> tuple[str, bool]:
@@ -90,8 +99,26 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
-    """在目标数据库上创建尚未存在的 ORM 表与索引（生产环境优先使用 Alembic 迁移）。"""
+    """在目标数据库上创建尚未存在的 ORM 表与索引，并对既有旧表幂等补齐 Harbor 增量字段。"""
     Base.metadata.create_all(bind=engine)
+    _ensure_additive_columns(engine)
+
+
+def _ensure_additive_columns(engine: Engine) -> None:
+    """检查旧版持久化表是否缺少 Harbor 新增列，缺失时在事务内执行 `ALTER TABLE ADD COLUMN`。"""
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    is_pg = engine.dialect.name == "postgresql"
+
+    with engine.begin() as conn:
+        for table_name, col_name, col_ddl in _ADDITIVE_COLUMN_DDL:
+            if table_name not in existing_tables:
+                continue
+            cols = {c["name"] for c in inspector.get_columns(table_name)}
+            if col_name in cols:
+                continue
+            ddl_spec = col_ddl.replace("DEFAULT 0", "DEFAULT FALSE") if is_pg else col_ddl
+            conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {ddl_spec}"))
 
 
 def _is_tcp_endpoint_reachable(db_url: str) -> bool:

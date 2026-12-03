@@ -74,6 +74,7 @@ class BatchYieldReport(StrictModel):
     first_pass_yield_pct: float = Field(ge=0.0, le=100.0)
     grade_distribution: dict[str, int] = Field(default_factory=dict)
     defect_pareto: list[dict[str, Any]] = Field(default_factory=list)
+    harbor_repair_tasks: list[str] = Field(default_factory=list)
     results: list[BatchAssetResult] = Field(default_factory=list)
 
 
@@ -111,6 +112,8 @@ def run_batch_pipeline(
     target_faces: int = 5000,
     skip_render: bool = False,
     crop_ground: bool = False,
+    export_failed_to_harbor_dir: Path | None = None,
+    warehouse: Any | None = None,
 ) -> BatchYieldReport:
     """并发运行批量资产后道生产，隔离单资产异常并输出 `BATCH_YIELD_REPORT.json/.md`。"""
     resolved_in = input_dir.resolve()
@@ -181,7 +184,27 @@ def run_batch_pipeline(
                     results.append(fut.result())
 
     results.sort(key=lambda r: r.asset_id)
-    report = _build_yield_report(resolved_in, resolved_out, results)
+    harbor_tasks_created: list[str] = []
+    if export_failed_to_harbor_dir is not None:
+        from simdeliver.harbor.ingestor import export_failed_asset_to_harbor_task
+        from simdeliver.warehouse import WarehouseService, init_db
+
+        svc = warehouse or WarehouseService()
+        init_db(svc.engine)
+        for r in results:
+            if r.status in {"FAIL", "ERROR"}:
+                task_rec = export_failed_asset_to_harbor_task(
+                    warehouse=svc,
+                    asset_id=r.asset_id,
+                    raw_input_path=Path(r.input_path),
+                    output_tasks_root=export_failed_to_harbor_dir,
+                    blocking_codes=r.blocking_codes,
+                    error_hint=r.error_message,
+                    is_articulated=(category == "articulated_furniture"),
+                )
+                harbor_tasks_created.append(task_rec.task_id)
+
+    report = _build_yield_report(resolved_in, resolved_out, results, harbor_tasks_created)
     (resolved_out / "BATCH_YIELD_REPORT.json").write_text(
         report.model_dump_json(indent=2), encoding="utf-8"
     )
@@ -245,6 +268,7 @@ def _build_yield_report(
     input_dir: Path,
     output_dir: Path,
     results: list[BatchAssetResult],
+    harbor_repair_tasks: list[str] | None = None,
 ) -> BatchYieldReport:
     """汇总批次良率（FPY）、评级分布与 Defect Code 帕累托统计。"""
     now = datetime.now(timezone.utc)
@@ -278,6 +302,7 @@ def _build_yield_report(
         first_pass_yield_pct=fpy,
         grade_distribution=dict(sorted(grade_counter.items())),
         defect_pareto=pareto,
+        harbor_repair_tasks=list(harbor_repair_tasks or []),
         results=results,
     )
 

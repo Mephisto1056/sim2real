@@ -1,0 +1,12 @@
+profile_id: "harbor_coding_repair"
+display_name: "Harbor 大题：实景粗模全栈物理修复 (面向 Coding/3D Agent 组)"
+task_archetype: "ASSET_REPAIR"
+reward_mode_default: "dense"
+target_horizon_steps: 25
+agent_timeout_sec: 900
+verifier_timeout_sec: 180
+cpus: 4
+memory_mb: 8192
+allow_internet: false
+base_image: "genux/simdeliver-sandbox-base:v1"
+notes: "面向基座大模型 Post-Training 与 SWE/Terminal Agent 团队的长程三维工程修复与物理调优沙箱大题。"

@@ -11,6 +11,7 @@
 - **容器化无头架构：** 无头 Blender 4.2 LTS、MuJoCo 物理引擎、PostgreSQL 16 与 MinIO 解耦编排在标准容器中，兼容 macOS Apple Silicon 本地开发与 Linux 集群批处理。
 - **物理原生资产标准化：** 自动完成 `Y-up` 至 `Z-up` 规整、底面裁切归零、`CoACD` 凹面凸分解与关节限位绑定，一次导出 `OpenUSD (.usda/.usdc)`、`URDF` 与 `MuJoCo MJCF` 三大仿真格式。
 - **三重门禁与定制切片引擎：** 集成 Pixar `usdchecker`、500 步 `MuJoCo` 无头重力沉降冒烟与文档 SHA256 双盲反查，自动生成五维《数据质量报告》，并支持按客户仿真器规格秒级切包与交付台账溯源。
+- **Harbor 模型厂商沙箱大题与轨迹回流：** 原生集成 [Harbor Framework](https://harborframework.com)「一出一回」双通道——向外将母仓资产一键裂变导出为带脱库分段物理 Verifier、Oracle 双盲预检与角色化独占锁防撞题的 RL/Benchmark 沙箱大题包；向内将批处理拦截疑难件异步修模重入主仓，并脱敏收割黄金 ATIF 示范轨迹（SFT Trajectories）。
 
 ---
 
@@ -112,7 +113,15 @@ simdeliver up --open
 > **告别手工网盘发包，告别重复占盘与版本失联**  
 > 仓内保存完整不可变快照，对外按客户仿真器规格秒级切出专属压缩包，全程留痕可溯源。
 
-**SimDeliver** 采用工业级 **「PostgreSQL 16 原生 `JSONB` 元数据仓 + CAS / MinIO 对象存储」** 分离架构。每件通过门禁的资产以语义化版本号（`v1.0.0 -> v1.1.0`）原子入库并记录完整数据血缘（原始扫描哈希、父版本、管线配置指纹）；面对使用不同仿真栈的下游团队或客户，无需重新处理模型，直接基于预置 Profile（`isaac_usd` / `mujoco_xml` / `sapien_urdf`）在数秒内切出确定性 `.tar.gz` 专属交付包并自动写入客户交付溯源台账。
+**SimDeliver** 采用工业级 **「PostgreSQL 16 原生 `JSONB` 7 表元数据仓 + CAS / MinIO 对象存储」** 分离架构。每件通过门禁的资产以语义化版本号（`v1.0.0 -> v1.1.0`）原子入库并记录完整数据血缘（原始扫描哈希、父版本、管线配置指纹）；面对使用不同仿真栈的下游团队或客户，无需重新处理模型，直接基于预置 Profile（`isaac_usd` / `mujoco_xml` / `sapien_urdf`）在数秒内切出确定性 `.tar.gz` 专属交付包并自动写入客户交付溯源台账。
+
+### 扩展层：Harbor 模型厂商沙箱大题切片与轨迹回流（`harbor/`）
+
+> **一套底层物理资产仓，同时交付「静态仿真资产包」、「RL/评测沙箱大题包」与「黄金 SFT 轨迹集」**
+
+- **覆盖四类模型厂商「长程综合大题」诉求**：支持导出 `ASSET_REPAIR`（面向 Coding/3D Agent 组的实景粗模全栈物理修复）、`SCENE_SYNTHESIS`（面向世界模型/空间智能组的多单品候选池零穿模与 `<5mm` 沉降场景合成）与 `ARTICULATED_MANIPULATION`（面向具身 VLA/评测组的铰链家具行程交互），支持逆向注入 `EASY / MEDIUM / HARD / FRONTIER` 分级病灶。
+- **脱库分段物理 Verifier 与发包双盲预检**：`simdeliver.harbor.verifier_cli` 在断网沙箱内独立运行 MuJoCo 与几何审计，按 Harbor 标准写出 `/logs/verifier/reward.txt`（支持 RL `dense` 连续分与评测 `binary` 0/1 分）和分段里程碑病历单 `reward.json`；打包前强制执行 `solve.sh = 1.0` 且 `raw < 1.0` 双盲预检。
+- **M:N 角色化防撞题独占锁与轨迹双回流**：通过 `harbor_task_assets` 区分 `RAW_TARGET` 核心考题件与通用 `SCENE_CATALOG` 背景道具，精准拦截跨客户独占评测/训练撞题；`ingest-harbor-runs` 自动擦除敏感密钥归档 ATIF 轨迹、认证高区分度 `FRONTIER` 大题并将修通疑难件重入主仓。详见 [Harbor 沙箱集成与模型厂商大题交付架构](./docs/05_Harbor沙箱集成与模型厂商大题交付架构.md)。
 
 ---
 
@@ -235,6 +244,21 @@ simdeliver export-sample \
   --semver 1.0.0 \
   --profile isaac_usd \
   --client-name "Demo Robotics Lab"
+
+# 面向大模型厂商导出 Harbor 沙箱综合大题包（自动执行 Oracle 双盲预检与防撞题独占锁登记）
+simdeliver export-harbor \
+  --mode repair \
+  --asset-id mug_raw \
+  --semver 1.0.0 \
+  --difficulty HARD \
+  --reward-mode dense \
+  --client-name "ModelVendor_PostTrain" \
+  --exclusivity EXCLUSIVE_EVAL
+
+# 回流 Harbor 沙箱试跑/修模目录（脱敏归档 ATIF 轨迹、认证 FRONTIER 大题、将修通资产重入主仓）
+simdeliver ingest-harbor-runs \
+  --jobs-dir deliveries/harbor_jobs \
+  --purpose MODEL_PROFILING
 ```
 
 > **注意**：在终端执行任意 `simdeliver` 子命令时，默认会自动检测并拉起后台 Web 工作台；在 CI 或纯无头批处理脚本中可附加 `--no-auto-web` 参数关闭该行为。
@@ -275,8 +299,10 @@ pytest -v
 | **启动并打开工作台** | `simdeliver up --open` | 确保后台 Web 服务在线并自动在浏览器打开 |
 | **停止本地守护进程** | `simdeliver down` | 优雅停止本地后台常驻 Web 进程 |
 | **开机登录自启（macOS）** | `simdeliver service install` | 写入 `LaunchAgent`，登录系统后自动后台常驻 |
-| **批量并发生产与良率统计** | `simdeliver batch-run --input-dir <dir> --workers 4 --resume` | 多进程隔离批处理并生成 `BATCH_YIELD_REPORT.md` |
-| **多物体语义场景组装** | `simdeliver assemble-scene --scene-config <scene.yaml>` | 从仓内定版资产组装桌面/房间级 USD 与 MJCF 场景 |
+| **批量并发生产与良率统计** | `simdeliver batch-run --input-dir <dir> --output-dir <out> --workers 4 --resume` | 多进程隔离批处理并生成 `BATCH_YIELD_REPORT.md`（可附加 `--export-failed-to-harbor` 将疑难失败件转为待修大题） |
+| **多物体语义场景组装** | `simdeliver assemble-scene --scene <scene.yaml> --output-dir <out>` | 从仓内定版资产组装桌面/房间级 USD 与 MJCF 场景 |
+| **导出 Harbor 沙箱大题包** | `simdeliver export-harbor --mode repair --asset-id <id> --difficulty HARD` | 逆向注入分级病灶、通过 Oracle 双盲预检并锁独占台账 |
+| **回流 Harbor 跑分与轨迹** | `simdeliver ingest-harbor-runs --jobs-dir <dir>` | 脱敏归档 ATIF 轨迹、筛选 `FRONTIER` 大题并重入库修复件 |
 | **容器栈停止 / 重启** | `docker compose stop` / `docker compose start` | 停止或恢复容器运行并完整保留卷内数据 |
 | **代码更新后重建容器** | `docker compose up -d --build` | 重新构建无头 Blender + Registry 镜像并滚动更新 |
 | **彻底清理容器数据卷** | `docker compose down -v` | 警告：销毁容器并永久清空 PostgreSQL 与 MinIO 数据卷 |
@@ -312,6 +338,7 @@ pytest -v
 - **深入设计文档**：
   - [系统架构与实施设计文档](./docs/02_系统架构与实施设计文档.md)（五维质量报告规范、ER 模型、CAS 版本控制与架构演进细节）
   - [流程与设计思路（精简版）](./docs/04_架构与流程思路精简版.md)（核心业务痛点、七步工作台操作流与四大工程权衡）
+  - [Harbor 沙箱集成与模型厂商大题交付架构](./docs/05_Harbor沙箱集成与模型厂商大题交付架构.md)（四类模型厂商「大题」诉求、7 表 + CAS 落库模型、防撞题独占锁与轨迹双回流 SOP）
 
 > **技术说明**：本项目支持 Docker 全容器化无头部署与 macOS / Linux 原生虚拟环境双栖运行，内置 GitHub Actions Linux CI 自动执行 Schema 一致性、全套 `pytest` 与容器构建验证。
 

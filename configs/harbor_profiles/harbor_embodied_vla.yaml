@@ -1,0 +1,12 @@
+profile_id: "harbor_embodied_vla"
+display_name: "Harbor 大题：多阶段铰链家具物理交互与规划 (面向具身 VLA/评测组)"
+task_archetype: "ARTICULATED_MANIPULATION"
+reward_mode_default: "binary"
+target_horizon_steps: 30
+agent_timeout_sec: 900
+verifier_timeout_sec: 180
+cpus: 4
+memory_mb: 8192
+allow_internet: false
+base_image: "genux/simdeliver-sandbox-base:v1"
+notes: "面向具身操作规划与评测榜单团队的纯 CPU/EGL 轻量 MuJoCo 铰链行程与时序状态校验大题。"

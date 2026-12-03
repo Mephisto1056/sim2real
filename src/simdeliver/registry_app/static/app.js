@@ -218,6 +218,7 @@ function switchView(rawName, options = {}) {
   }
   if (name === "samples") {
     populateSampleSelectors();
+    loadHarborTasks();
     loadDeliveries();
   }
 }
@@ -1416,12 +1417,21 @@ async function prefillSample(assetId, semver) {
 
 async function populateSampleSelectors(preferredAsset = null, preferredVer = null) {
   if (state.assets.length === 0) await loadAssets();
-  const sel = document.getElementById("s-asset-select");
-  sel.innerHTML =
+  const opts =
     state.assets.map((r) => `<option value="${esc(r.asset.asset_id)}">${esc(r.asset.asset_id)}</option>`).join("") ||
     `<option value="">暂无入库资产</option>`;
-  if (preferredAsset) sel.value = preferredAsset;
+  const sel = document.getElementById("s-asset-select");
+  if (sel) {
+    sel.innerHTML = opts;
+    if (preferredAsset) sel.value = preferredAsset;
+  }
+  const hbSel = document.getElementById("hb-asset-select");
+  if (hbSel) {
+    hbSel.innerHTML = opts;
+    if (preferredAsset) hbSel.value = preferredAsset;
+  }
   await onSampleAssetChanged(preferredVer);
+  await onHarborAssetChanged(preferredVer);
 }
 
 async function onSampleAssetChanged(preferredVer = null) {
@@ -1504,13 +1514,143 @@ async function loadDeliveries(event) {
         <td><strong>${esc(r.client_name)}</strong></td>
         <td class="mono">${esc(r.asset_id)} v${esc(r.semver)}</td>
         <td class="mono">${esc(r.client_profile)}</td>
-        <td>${esc(r.purpose)}</td>
+        <td>${esc(r.purpose)} ${r.exclusivity_scope && r.exclusivity_scope !== "PUBLIC_POC" ? `<span class="badge status-VERIFIED">${esc(r.exclusivity_scope)}</span>` : ""}</td>
         <td>${r.doc_gate_verified ? '<span class="badge badge-pass">PASS</span>' : '<span class="badge badge-fail">FAIL</span>'}</td>
         <td class="mono">${esc(r.archive_sha256.slice(0, 14))}...</td>
         <td><a class="btn btn-secondary btn-sm" href="/api/samples/${encodeURIComponent(r.sample_id)}/download" aria-label="下载交付单 ${esc(r.delivery_id)} 归档包">下载 .tar.gz</a></td>
       </tr>`
       )
       .join("") || `<tr><td colspan="8" class="empty-hint">暂无客户交付记录（在上方填写客户名称并导出样包后自动登记台账）</td></tr>`;
+}
+
+async function onHarborAssetChanged(preferredVer = null) {
+  const assetId = document.getElementById("hb-asset-select")?.value;
+  const verSel = document.getElementById("hb-semver-select");
+  if (!verSel) return;
+  if (!assetId) {
+    verSel.innerHTML = "";
+    return;
+  }
+  const res = await fetch(`/api/assets/${encodeURIComponent(assetId)}/versions`);
+  if (!res.ok) return;
+  const versions = (await res.json()).filter((v) => v.lifecycle_status !== "DEPRECATED");
+  verSel.innerHTML = versions.map((v) => `<option value="${esc(v.semver)}">v${esc(v.semver)} (${esc(v.lifecycle_status)})</option>`).join("");
+  if (preferredVer && typeof preferredVer === "string") verSel.value = preferredVer;
+  updateHarborCliPreview();
+}
+
+function updateHarborCliPreview() {
+  const aid = document.getElementById("hb-asset-select")?.value || "<asset_id>";
+  const ver = document.getElementById("hb-semver-select")?.value || "1.0.0";
+  const arch = document.getElementById("hb-archetype")?.value || "ASSET_REPAIR";
+  const diff = document.getElementById("hb-difficulty")?.value || "MEDIUM";
+  const rmode = document.getElementById("hb-reward-mode")?.value || "dense";
+  const excl = document.getElementById("hb-exclusivity")?.value || "PUBLIC_POC";
+  const client = document.getElementById("hb-client")?.value?.trim();
+  const withTraj = document.getElementById("hb-with-traj")?.checked;
+  let cmd = `simdeliver export-harbor --mode repair --asset-id ${aid} --semver ${ver} --archetype ${arch} --difficulty ${diff} --reward-mode ${rmode} --exclusivity ${excl}`;
+  if (client) cmd += ` --client-name "${client}"`;
+  if (withTraj) cmd += ` --with-trajectories`;
+  const el = document.getElementById("harbor-cli-preview");
+  if (el) el.textContent = cmd;
+}
+
+async function exportHarborTask(event) {
+  if (event) event.preventDefault();
+  const submitBtn = event?.target?.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
+  const payload = {
+    asset_id: document.getElementById("hb-asset-select").value,
+    semver: document.getElementById("hb-semver-select").value,
+    archetype: document.getElementById("hb-archetype").value,
+    difficulty: document.getElementById("hb-difficulty").value,
+    reward_mode: document.getElementById("hb-reward-mode").value,
+    exclusivity_scope: document.getElementById("hb-exclusivity").value,
+    client_name: document.getElementById("hb-client").value.trim() || null,
+    include_trajectories: Boolean(document.getElementById("hb-with-traj").checked),
+  };
+  const box = document.getElementById("harbor-export-status");
+  box.innerHTML = `<div class="alert-banner alert-warning">正在注入分级病灶、执行 Oracle 双盲物理预检并核查防撞题独占锁...</div>`;
+  try {
+    const res = await fetch("/api/harbor/export-repair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<div class="alert-banner alert-danger">Harbor 大题导出拦截：${esc(data.detail)}</div>`;
+      return;
+    }
+    box.innerHTML = `
+      <div class="alert-banner alert-success">
+        <div>
+          <strong>Harbor 大题包已就绪：<code class="mono">${esc(data.task.task_id)}</code></strong>
+          <div style="font-size:0.75rem;">Oracle 预检得分 ${data.oracle_preflight_score} vs 原始破损得分 ${data.negative_preflight_score} · 随包轨迹 ${data.bundled_trajectory_count} 条</div>
+        </div>
+        <a class="btn btn-primary btn-sm" href="/api/samples/${encodeURIComponent(data.sample.sample_id)}/download">下载 Harbor .tar.gz</a>
+      </div>`;
+    await Promise.all([loadHarborTasks(), loadDeliveries(), loadOverview()]);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+async function ingestHarborRuns(event) {
+  if (event) event.preventDefault();
+  const jobsInput = document.getElementById("hb-jobs-dir");
+  const jobsDir = jobsInput.value.trim();
+  if (!jobsDir) {
+    jobsInput.focus();
+    return;
+  }
+  const box = document.getElementById("harbor-ingest-status");
+  box.innerHTML = `<div class="alert-banner alert-warning">正在扫描 Harbor Trial 日志、脱敏归档 ATIF 轨迹并更新区分度画像...</div>`;
+  const res = await fetch("/api/harbor/ingest-runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      jobs_dir: jobsDir,
+      run_purpose: document.getElementById("hb-run-purpose").value,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    box.innerHTML = `<div class="alert-banner alert-danger">回流失败：${esc(data.detail)}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="alert-banner alert-success">回流完成：登记 ${data.recorded_runs} 个 Trial，归档 ${data.archived_trajectories} 条黄金轨迹，认证 FRONTIER 大题 ${data.frontier_certified_tasks.length} 道，修复重入仓 ${data.reingested_assets.length} 件。</div>`;
+  await Promise.all([loadHarborTasks(), loadAssets(), loadOverview()]);
+}
+
+async function loadHarborTasks() {
+  const tbody = document.getElementById("harbor-tasks-tbody");
+  if (!tbody) return;
+  const res = await fetch("/api/harbor/tasks");
+  if (!res.ok) return;
+  const tasks = await res.json();
+  tbody.innerHTML =
+    tasks
+      .map((t) => {
+        const b = t.benchmark_summary || {};
+        const rateTxt = b.mean_pass_rate != null ? `${Math.round(b.mean_pass_rate * 100)}% (${b.avg_horizon_steps || 0}步)` : "待试跑定级";
+        const tierBadge = b.is_frontier_big_task
+          ? '<span class="badge status-PUBLISHED">FRONTIER 黄金大题</span>'
+          : b.too_easy_warning
+            ? '<span class="badge badge-fail">水题预警</span>'
+            : `<span class="badge status-VERIFIED">${esc(t.difficulty_tier)}</span>`;
+        return `
+        <tr>
+          <th scope="row" class="mono">${esc(t.task_id)}</th>
+          <td class="mono">${esc(t.task_archetype)}</td>
+          <td>${tierBadge}</td>
+          <td class="mono">${esc(t.source_origin)}</td>
+          <td>${t.oracle_verified ? '<span class="badge badge-pass">PASS</span>' : '<span class="badge status-STAGED">PENDING</span>'}</td>
+          <td>${esc(rateTxt)}</td>
+          <td class="mono">${t.sft_trajectory_count}</td>
+        </tr>`;
+      })
+      .join("") || `<tr><td colspan="7" class="empty-hint">暂未构建 Harbor 大题（在上方选择母本资产即可一键裂变并执行双盲预检）</td></tr>`;
 }
 
 /* ==================== 全局事件委托与统一绑定 ==================== */
@@ -1644,6 +1784,13 @@ function bindAllEvents() {
   document.getElementById("s-purpose")?.addEventListener("input", updateSampleCliPreview);
   document.getElementById("form-export-sample")?.addEventListener("submit", exportSample);
   document.getElementById("form-delivery-search")?.addEventListener("submit", loadDeliveries);
+  document.getElementById("hb-asset-select")?.addEventListener("change", () => onHarborAssetChanged());
+  ["hb-semver-select", "hb-archetype", "hb-difficulty", "hb-reward-mode", "hb-exclusivity", "hb-with-traj"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", updateHarborCliPreview);
+  });
+  document.getElementById("hb-client")?.addEventListener("input", updateHarborCliPreview);
+  document.getElementById("form-export-harbor")?.addEventListener("submit", exportHarborTask);
+  document.getElementById("form-ingest-harbor")?.addEventListener("submit", ingestHarborRuns);
 }
 
 /* ==================== 统一刷新与后台常驻同步 ==================== */

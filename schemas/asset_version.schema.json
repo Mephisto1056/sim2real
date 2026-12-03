@@ -46,7 +46,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "Immutable versioned asset record mirroring the ASSET_VERSIONS table.",
+  "description": "不可变资产版本快照模型（对应 `asset_versions` 表，质量评分范围 0~100）。",
   "properties": {
     "schema_version": {
       "default": "1.0.0",
@@ -98,6 +98,20 @@
     },
     "lineage": {
       "$ref": "#/$defs/LineageInfo"
+    },
+    "raw_source_sha256": {
+      "anyOf": [
+        {
+          "description": "Lowercase 64-character hexadecimal SHA-256 digest.",
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Source Sha256"
     },
     "qa_grade": {
       "enum": [

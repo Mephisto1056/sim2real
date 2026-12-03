@@ -41,6 +41,12 @@ from simdeliver.daemon import (
     uninstall_macos_launch_agent,
 )
 from simdeliver.doctor import diagnose_and_fix
+from simdeliver.harbor import (
+    export_harbor_repair_task,
+    export_harbor_scene_task,
+    ingest_harbor_rollout_runs,
+    list_harbor_tasks,
+)
 from simdeliver.ingest import ingest_asset
 from simdeliver.models.schema_export import export_all_schemas
 from simdeliver.packager import export_custom_sample
@@ -222,6 +228,54 @@ def _register_engine2_subcommands(subparsers: argparse._SubParsersAction[argpars
     batch_cmd.add_argument("--target-faces", type=int, default=5000)
     batch_cmd.add_argument("--skip-render", action="store_true")
     batch_cmd.add_argument("--crop-ground", action="store_true")
+    batch_cmd.add_argument(
+        "--export-failed-to-harbor",
+        type=Path,
+        default=None,
+        help="可选：将批处理未过门禁的疑难失败件自动封装为内部 Harbor 待修任务目录。",
+    )
+
+    hb_export_cmd = subparsers.add_parser(
+        "export-harbor",
+        help="面向模型厂商导出标准 Harbor 沙箱大题包（内置 Oracle 双盲预检与防撞题独占锁）。",
+    )
+    hb_export_cmd.add_argument("--mode", choices=["repair", "scene"], default="repair")
+    hb_export_cmd.add_argument("--asset-id", type=str, default=None, help="单品/铰链模式下的目标资产 ID。")
+    hb_export_cmd.add_argument("--semver", type=str, default="1.0.0", help="单品/铰链模式下的目标版本号。")
+    hb_export_cmd.add_argument("--scene", type=Path, default=None, help="场景合成模式下的参考 scene.yaml 路径。")
+    hb_export_cmd.add_argument("--distractors", type=str, nargs="*", default=None, help="场景候选池附加干扰项引用。")
+    hb_export_cmd.add_argument("--archetype", choices=["ASSET_REPAIR", "ARTICULATED_MANIPULATION"], default="ASSET_REPAIR")
+    hb_export_cmd.add_argument("--difficulty", choices=["EASY", "MEDIUM", "HARD", "FRONTIER"], default="MEDIUM")
+    hb_export_cmd.add_argument("--reward-mode", choices=["dense", "binary"], default="dense")
+    hb_export_cmd.add_argument("--seed", type=int, default=42)
+    hb_export_cmd.add_argument("--client-name", type=str, default=None)
+    hb_export_cmd.add_argument("--purpose", type=str, default="模型厂商 Harbor 沙箱打样")
+    hb_export_cmd.add_argument(
+        "--exclusivity",
+        choices=["PUBLIC_POC", "EXCLUSIVE_EVAL", "EXCLUSIVE_TRAIN"],
+        default="PUBLIC_POC",
+    )
+    hb_export_cmd.add_argument("--with-trajectories", action="store_true", help="随包附带 CAS 中已验证的黄金 SFT 轨迹。")
+    hb_export_cmd.add_argument("--no-preflight", action="store_true", help="跳过发包前 Oracle 双盲预检。")
+    hb_export_cmd.add_argument("--output-dir", type=Path, default=None)
+
+    hb_ingest_cmd = subparsers.add_parser(
+        "ingest-harbor-runs",
+        help="回流解析 Harbor 执行目录（归档脱敏 SFT 轨迹、更新模型区分度画像、重入库达标修复件）。",
+    )
+    hb_ingest_cmd.add_argument("--jobs-dir", "-j", type=Path, required=True)
+    hb_ingest_cmd.add_argument(
+        "--purpose",
+        choices=["MODEL_PROFILING", "INTERNAL_AUTO_REPAIR", "SFT_HARVEST"],
+        default="MODEL_PROFILING",
+    )
+    hb_ingest_cmd.add_argument("--agent-id", type=str, default="harbor_cli_agent")
+    hb_ingest_cmd.add_argument("--model-name", type=str, default="unknown_model")
+    hb_ingest_cmd.add_argument("--no-reingest", action="store_true", help="禁止自动将修复后资产入库主仓。")
+
+    hb_list_cmd = subparsers.add_parser("harbor-tasks", help="列出总仓已登记的 Harbor 大题与 Frontier 区分度画像。")
+    hb_list_cmd.add_argument("--archetype", type=str, default=None)
+    hb_list_cmd.add_argument("--frontier-only", action="store_true")
 
     scene_cmd = subparsers.add_parser("assemble-scene", help="从 scene.yaml 组装多物体 USD + MJCF 语义场景。")
     scene_cmd.add_argument("--scene", "-s", type=Path, required=True)
@@ -340,7 +394,12 @@ def _dispatch_engine1_command(args: argparse.Namespace, cli_line: str) -> int:
     if args.ingest and run_res.overall_status == "PASS":
         svc = WarehouseService()
         init_db(svc.engine)
-        ver = svc.ingest_package(args.output_dir, semver=args.version, auto_publish=args.auto_publish)
+        ver = svc.ingest_package(
+            args.output_dir,
+            semver=args.version,
+            auto_publish=args.auto_publish,
+            raw_source_path=args.input,
+        )
         logger.info("Ingested %s v%s (%s)", ver.asset_id, ver.semver, ver.lifecycle_status)
 
     passed = run_res.overall_status == "PASS"
@@ -422,6 +481,7 @@ def _dispatch_engine2_command(args: argparse.Namespace, cli_line: str) -> int:
             target_faces=args.target_faces,
             skip_render=args.skip_render,
             crop_ground=args.crop_ground,
+            export_failed_to_harbor_dir=args.export_failed_to_harbor,
         )
         ok = report.error_count == 0 and report.failed_count == 0
         record_cli_job_event(
@@ -433,6 +493,83 @@ def _dispatch_engine2_command(args: argparse.Namespace, cli_line: str) -> int:
         )
         print(report.model_dump_json(indent=2))
         return 0 if ok else 1
+
+    if args.command == "export-harbor":
+        from simdeliver.models.scene_manifest import SceneSpec
+
+        svc = WarehouseService()
+        init_db(svc.engine)
+        if args.mode == "scene":
+            if args.scene is None:
+                raise SystemExit("export-harbor --mode scene 必须通过 --scene 指定参考 scene.yaml")
+            spec = SceneSpec.from_yaml(args.scene)
+            hb_res = export_harbor_scene_task(
+                warehouse=svc,
+                scene_id=spec.scene_id,
+                required_placements=spec.objects,
+                distractor_refs=args.distractors,
+                difficulty=args.difficulty,
+                reward_mode=args.reward_mode,
+                client_name=args.client_name,
+                purpose=args.purpose,
+                exclusivity_scope=args.exclusivity,
+                include_trajectories=args.with_trajectories,
+                run_preflight=not args.no_preflight,
+                output_dir=args.output_dir,
+            )
+        else:
+            if not args.asset_id:
+                raise SystemExit("export-harbor --mode repair 必须通过 --asset-id 指定目标资产")
+            hb_res = export_harbor_repair_task(
+                warehouse=svc,
+                asset_id=args.asset_id,
+                semver=args.semver,
+                difficulty=args.difficulty,
+                reward_mode=args.reward_mode,
+                archetype=args.archetype,
+                seed=args.seed,
+                client_name=args.client_name,
+                purpose=args.purpose,
+                exclusivity_scope=args.exclusivity,
+                include_trajectories=args.with_trajectories,
+                run_preflight=not args.no_preflight,
+                output_dir=args.output_dir,
+            )
+        record_cli_job_event(
+            job_type="export_harbor",
+            title=f"CLI 导出 Harbor 大题: {hb_res.task.task_id}",
+            cli_equiv=cli_line,
+            succeeded=True,
+        )
+        print(hb_res.model_dump_json(indent=2))
+        return 0
+
+    if args.command == "ingest-harbor-runs":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        summary = ingest_harbor_rollout_runs(
+            warehouse=svc,
+            jobs_dir=args.jobs_dir,
+            run_purpose=args.purpose,
+            default_agent_id=args.agent_id,
+            default_model_name=args.model_name,
+            reingest_repaired_assets=not args.no_reingest,
+        )
+        record_cli_job_event(
+            job_type="ingest_harbor_runs",
+            title=f"CLI 回流 Harbor 结果: {summary.recorded_runs} trials / {summary.archived_trajectories} 轨迹",
+            cli_equiv=cli_line,
+            succeeded=True,
+        )
+        print(summary.model_dump_json(indent=2))
+        return 0
+
+    if args.command == "harbor-tasks":
+        svc = WarehouseService()
+        init_db(svc.engine)
+        rows = list_harbor_tasks(svc, archetype=args.archetype, frontier_only=args.frontier_only)
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return 0
 
     if args.command == "assemble-scene":
         scene_manifest = assemble_scene_from_yaml(args.scene, args.output_dir)

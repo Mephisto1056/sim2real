@@ -102,6 +102,7 @@ class WarehouseService:
         tags: list[str] | None = None,
         auto_publish: bool = False,
         notes: str = "",
+        raw_source_path: Path | None = None,
     ) -> AssetVersion:
         """将引擎一产出包以不可变版本快照形式事务性入库至 PostgreSQL + CAS。
 
@@ -113,6 +114,7 @@ class WarehouseService:
             tags: 附加资产检索标签列表。
             auto_publish: 入库后是否直接流转为 `PUBLISHED` 黄金可交付态。
             notes: 写入 `CHANGELOG.md` 的可选工程变更说明。
+            raw_source_path: 可选修前原始粗模文件或目录路径；传入时归档入 CAS 以便切 Harbor 考题配对。
 
         Returns:
             AssetVersion: 入库成功后的版本契约对象。
@@ -151,6 +153,10 @@ class WarehouseService:
             if aux_path.is_file():
                 aux_sha, _ = self.store.put_file(aux_path)
                 file_hashes[aux_name] = aux_sha
+
+        raw_source_sha: str | None = None
+        if raw_source_path is not None and raw_source_path.exists():
+            raw_source_sha = self._store_raw_source_bundle(raw_source_path)
 
         manifest_sha = compute_sha256_file(manifest_path)
         qr_sha = compute_sha256_file(qr_path)
@@ -268,6 +274,7 @@ class WarehouseService:
                     parent_semver=resolved_parent,
                     lifecycle_status=initial_status,
                     source_sha256=manifest.lineage.source_sha256,
+                    raw_source_sha256=raw_source_sha,
                     config_hash=manifest.lineage.config_hash,
                     qa_grade=qr.quality_grade,
                     qa_score=qr.quality_score,
@@ -629,11 +636,11 @@ class WarehouseService:
             return row, manifest, qr
 
     def list_samples(self, asset_id: str | None = None) -> list[dict[str, Any]]:
-        """列出已切出的黄金/定制 Sample 目录记录（单次 SQL JOIN 无 N+1）。"""
+        """列出已切出的黄金/定制静态 Sample 与 Harbor 大题包记录（LEFT JOIN 兼容多资产大题）。"""
         with self.session_factory() as session:
             stmt = (
                 select(SampleCatalogORM, AssetVersionORM)
-                .join(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
+                .outerjoin(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
                 .order_by(SampleCatalogORM.created_at.desc())
             )
             if asset_id:
@@ -642,9 +649,10 @@ class WarehouseService:
             return [
                 {
                     "sample_id": row.sample_id,
-                    "asset_version_id": str(row.asset_version_id),
-                    "asset_id": ver.asset_id,
-                    "semver": ver.semver,
+                    "asset_version_id": str(row.asset_version_id) if row.asset_version_id else None,
+                    "harbor_task_id": row.harbor_task_id,
+                    "asset_id": ver.asset_id if ver is not None else (row.harbor_task_id or "composite_scene"),
+                    "semver": ver.semver if ver is not None else "1.0.0",
                     "sample_type": row.sample_type,
                     "client_profile": row.client_profile,
                     "target_faces": row.target_faces,
@@ -657,12 +665,12 @@ class WarehouseService:
             ]
 
     def list_deliveries(self, client_name: str | None = None, delivery_id: str | None = None) -> list[dict[str, Any]]:
-        """检索客户交付溯源台账（单次三表 SQL JOIN，支持按客户名模糊查询或交付流水号精确查询）。"""
+        """检索客户交付溯源与独占锁台账（LEFT JOIN 兼容单品静态切片与多资产 Harbor 大题包）。"""
         with self.session_factory() as session:
             stmt = (
                 select(DeliveryRecordORM, SampleCatalogORM, AssetVersionORM)
                 .join(SampleCatalogORM, DeliveryRecordORM.sample_id == SampleCatalogORM.sample_id)
-                .join(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
+                .outerjoin(AssetVersionORM, SampleCatalogORM.asset_version_id == AssetVersionORM.id)
                 .order_by(DeliveryRecordORM.delivered_at.desc())
             )
             if delivery_id:
@@ -674,11 +682,15 @@ class WarehouseService:
                 {
                     "delivery_id": row.delivery_id,
                     "sample_id": row.sample_id,
-                    "asset_id": ver.asset_id,
-                    "semver": ver.semver,
+                    "harbor_task_id": sample.harbor_task_id,
+                    "asset_id": ver.asset_id if ver is not None else (sample.harbor_task_id or "composite_scene"),
+                    "semver": ver.semver if ver is not None else "1.0.0",
                     "client_profile": sample.client_profile,
                     "client_name": row.client_name,
                     "purpose": row.purpose,
+                    "exclusivity_scope": row.exclusivity_scope,
+                    "exclusive_until": row.exclusive_until.isoformat() if row.exclusive_until else None,
+                    "include_trajectories": row.include_trajectories,
                     "doc_gate_verified": row.doc_gate_verified,
                     "notes": row.notes,
                     "archive_sha256": sample.archive_sha256,
@@ -686,6 +698,21 @@ class WarehouseService:
                 }
                 for row, sample, ver in rows
             ]
+
+    def _store_raw_source_bundle(self, raw_source_path: Path) -> str:
+        """将修前原始输入单文件或装配体目录确定性打包写入 CAS，返回其 SHA-256。"""
+        import tempfile
+        from simdeliver.packager.slicer import build_deterministic_tar_gz
+
+        resolved = raw_source_path.resolve()
+        if resolved.is_file():
+            sha, _ = self.store.put_file(resolved)
+            return sha
+        with tempfile.TemporaryDirectory(prefix="simdeliver_raw_cas_") as tmp:
+            tar_file = Path(tmp) / "raw_source.tar.gz"
+            _, sha = build_deterministic_tar_gz(resolved, tar_file)
+            self.store.put_file(tar_file, expected_sha256=sha)
+            return sha
 
     def _orm_to_asset_version(
         self,
@@ -714,6 +741,7 @@ class WarehouseService:
                 config_hash=row.config_hash,
                 toolchain_version=row.manifest_json.get("lineage", {}).get("toolchain_version", "0.1.0"),
             ),
+            raw_source_sha256=row.raw_source_sha256,
             qa_grade=row.qa_grade,  # type: ignore[arg-type]
             qa_score=float(row.qa_score),
             snapshot_uri=row.snapshot_uri,

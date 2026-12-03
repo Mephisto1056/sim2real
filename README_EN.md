@@ -11,6 +11,7 @@ Engineered for **enterprise-grade embodied 3D asset production and delivery**, S
 - **Containerized Headless Architecture:** Headless Blender 4.2 LTS, MuJoCo physics engine, PostgreSQL 16, and MinIO run in decoupled containers, compatible with both macOS Apple Silicon local development and Linux batch clusters.
 - **Physics-Native Standardization:** Automates `Y-up` to `Z-up` alignment, ground-plane cropping, `CoACD` concave convex decomposition, and revolute/prismatic joint binding, exporting `OpenUSD (.usda/.usdc)`, `URDF`, and `MuJoCo MJCF` in one pass.
 - **Triple Release Gates & Client Slicer:** Combines Pixar `usdchecker`, 500-step headless `MuJoCo` gravity settling smoke tests, and `Gate C` SHA256 documentation parity verification, generating 5-dimensional Quality Reports and deterministic client `.tar.gz` slices with full ledger traceability.
+- **Harbor Sandbox Integration & Trajectory Loop:** Native outbound/inbound integration with [Harbor Framework](https://harborframework.com) for foundation model vendors—exporting multi-step RL/benchmark task sandboxes (`ASSET_REPAIR`, `SCENE_SYNTHESIS`, `ARTICULATED_MANIPULATION`) with standalone milestone physics verifiers, Oracle double-blind preflight checks, role-based exclusivity locks, and scrubbed ATIF SFT trajectory harvesting.
 
 ---
 
@@ -180,6 +181,21 @@ simdeliver export-sample \
   --semver 1.0.0 \
   --profile isaac_usd \
   --client-name "Demo Robotics Lab"
+
+# Export a Harbor long-horizon sandbox task with Oracle preflight & exclusivity lock
+simdeliver export-harbor \
+  --mode repair \
+  --asset-id mug_raw \
+  --semver 1.0.0 \
+  --difficulty HARD \
+  --reward-mode dense \
+  --client-name "ModelVendor_PostTrain" \
+  --exclusivity EXCLUSIVE_EVAL
+
+# Ingest Harbor rollout logs (scrubbed SFT trajectories, FRONTIER certification & repaired assets)
+simdeliver ingest-harbor-runs \
+  --jobs-dir deliveries/harbor_jobs \
+  --purpose MODEL_PROFILING
 ```
 
 #### Operations & Management Commands
@@ -189,8 +205,10 @@ simdeliver export-sample \
 | **Check Studio Status** | `simdeliver status` | Show background Web daemon health and active DB URL |
 | **Start & Open Studio** | `simdeliver up --open` | Ensure background Studio is live and open browser |
 | **Stop Local Daemon** | `simdeliver down` | Gracefully stop background Web Studio process |
-| **Batch Production & FPY** | `simdeliver batch-run --input-dir <dir> --workers 4 --resume` | Parallel isolated batch run with `BATCH_YIELD_REPORT.md` |
-| **Scene Assembly** | `simdeliver assemble-scene --scene-config <scene.yaml>` | Compose multi-object USD & MJCF scene from warehouse |
+| **Batch Production & FPY** | `simdeliver batch-run --input-dir <dir> --output-dir <out> --workers 4 --resume` | Parallel isolated batch run (`--export-failed-to-harbor` converts failures to repair tasks) |
+| **Scene Assembly** | `simdeliver assemble-scene --scene <scene.yaml> --output-dir <out>` | Compose multi-object USD & MJCF scene from warehouse |
+| **Export Harbor Task Pack** | `simdeliver export-harbor --mode repair --asset-id <id> --difficulty HARD` | Build Harbor RL/eval sandbox task with Oracle preflight & exclusivity lock |
+| **Ingest Harbor Rollouts** | `simdeliver ingest-harbor-runs --jobs-dir <dir>` | Archive scrubbed ATIF trajectories, certify `FRONTIER` tasks & re-ingest repairs |
 | **Self-Heal Package** | `simdeliver doctor --package-dir <dir> --fix` | Auto-repair Linux path casing and inertia tensors |
 | **Contract Validation** | `simdeliver validate --package-dir <dir>` | Verify JSON Schemas and Gate C SHA256 parity |
 | **Run Test Suite** | `pytest -v` | Execute unit tests and bad-package regression suite |

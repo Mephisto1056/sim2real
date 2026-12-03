@@ -857,12 +857,128 @@
                 </div>
               </details>
             </form>
-            <div id="sample-export-status" class="status-feedback"></div>
+            <div id="sample-export-status" class="status-feedback" role="status" aria-live="polite"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <h2>客户交付溯源台账</h2>
+              <h2 id="harbor-export-heading">模型厂商 Harbor 沙箱大题切片与轨迹回流</h2>
+              <span class="meta-note">Oracle 双盲预检 · 角色化独占锁防撞题 · 分段里程碑 Verifier</span>
+            </div>
+
+            <form id="form-export-harbor" action="/api/harbor/export-repair" method="POST" aria-labelledby="harbor-export-heading">
+              <fieldset class="form-fieldset">
+                <legend>1. 配置模型厂商大题规格与防撞题独占策略</legend>
+                <div class="form-grid">
+                  <div>
+                    <label for="hb-asset-select">母本资产 ID</label>
+                    <select id="hb-asset-select" name="asset_id"></select>
+                  </div>
+                  <div>
+                    <label for="hb-semver-select">版本号 (SemVer)</label>
+                    <select id="hb-semver-select" name="semver"></select>
+                  </div>
+                  <div>
+                    <label for="hb-archetype">目标客户大题类型</label>
+                    <select id="hb-archetype" name="archetype">
+                      <option value="ASSET_REPAIR">全栈物理修复大题 (Coding/3D Agent 组)</option>
+                      <option value="ARTICULATED_MANIPULATION">铰链家具物理交互大题 (具身 VLA 组)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="hb-difficulty">病灶裂变难度档位</label>
+                    <select id="hb-difficulty" name="difficulty">
+                      <option value="MEDIUM" selected>MEDIUM（尺度轴向 + 贴图断链 + 缺凹面碰撞）</option>
+                      <option value="HARD">HARD（叠加底面残影 + 铰链行程锁死）</option>
+                      <option value="EASY">EASY（毫米尺度 + Y-up 翻转）</option>
+                      <option value="FRONTIER">FRONTIER（高区分度对抗综合难题）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="hb-reward-mode">Verifier 判分输出模式</label>
+                    <select id="hb-reward-mode" name="reward_mode">
+                      <option value="dense" selected>Dense 0~1 分段连续奖励（供 RL 训练）</option>
+                      <option value="binary">Binary 0/1 门禁判分（供 Benchmark 评测）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="hb-exclusivity">客户防撞题独占范围</label>
+                    <select id="hb-exclusivity" name="exclusivity_scope">
+                      <option value="PUBLIC_POC" selected>非独占售前打样 (PUBLIC_POC)</option>
+                      <option value="EXCLUSIVE_EVAL">评测集独占锁 (EXCLUSIVE_EVAL)</option>
+                      <option value="EXCLUSIVE_TRAIN">后训练独占锁 (EXCLUSIVE_TRAIN)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="hb-client">模型厂商客户名称</label>
+                    <input type="text" id="hb-client" name="client_name" placeholder="如 ByteDance-Seed / Moonshot / Zhipu" />
+                  </div>
+                  <div>
+                    <input type="checkbox" id="hb-with-traj" name="include_trajectories" value="true" />
+                    <label for="hb-with-traj">随包附带 CAS 黄金 SFT 示范轨迹</label>
+                  </div>
+                  <div class="align-end">
+                    <button type="submit" class="btn btn-primary">预检并导出 Harbor 大题包</button>
+                  </div>
+                </div>
+              </fieldset>
+
+              <details class="cli-details">
+                <summary>查看等价 Harbor 切片 CLI 命令</summary>
+                <div class="cli-mirror">
+                  <code id="harbor-cli-preview">simdeliver export-harbor --mode repair ...</code>
+                  <button type="button" class="btn btn-secondary btn-sm" data-copy-target="harbor-cli-preview">复制命令</button>
+                </div>
+              </details>
+            </form>
+            <div id="harbor-export-status" class="status-feedback" role="status" aria-live="polite"></div>
+
+            <form id="form-ingest-harbor" action="/api/harbor/ingest-runs" method="POST" aria-labelledby="harbor-ingest-legend" style="margin-block-start:1rem;">
+              <fieldset class="form-fieldset">
+                <legend id="harbor-ingest-legend">2. Harbor 沙箱试跑评分与 SFT 轨迹回流归档</legend>
+                <div class="form-grid">
+                  <div>
+                    <label for="hb-jobs-dir">Harbor Trial 产物目录</label>
+                    <input type="text" id="hb-jobs-dir" name="jobs_dir" placeholder="如 deliveries/harbor_jobs" autocorrect="off" autocapitalize="none" spellcheck="false" required />
+                  </div>
+                  <div>
+                    <label for="hb-run-purpose">回流用途</label>
+                    <select id="hb-run-purpose" name="run_purpose">
+                      <option value="MODEL_PROFILING" selected>模型区分度画像与筛掉水题 (MODEL_PROFILING)</option>
+                      <option value="INTERNAL_AUTO_REPAIR">内部疑难件修模重入主仓 (INTERNAL_AUTO_REPAIR)</option>
+                      <option value="SFT_HARVEST">收割脱敏黄金轨迹 (SFT_HARVEST)</option>
+                    </select>
+                  </div>
+                  <div class="align-end">
+                    <button type="submit" class="btn btn-secondary">扫描回流日志与轨迹</button>
+                  </div>
+                </div>
+              </fieldset>
+            </form>
+            <div id="harbor-ingest-status" class="status-feedback" role="status" aria-live="polite"></div>
+
+            <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="harbor-tasks-caption" style="margin-block-start:1rem;">
+              <table class="responsive-table" style="--label-2:'大题类型'; --label-3:'难度定级'; --label-4:'来源'; --label-5:'Oracle 预检'; --label-6:'模型区分度'; --label-7:'SFT 轨迹数';">
+                <caption id="harbor-tasks-caption" class="visually-hidden">已登记 Harbor 综合大题与模型区分度画像表</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Harbor 大题 ID</th>
+                    <th scope="col">大题类型</th>
+                    <th scope="col">难度定级</th>
+                    <th scope="col">来源</th>
+                    <th scope="col">Oracle 预检</th>
+                    <th scope="col">模型通过率 / 步数</th>
+                    <th scope="col">SFT 轨迹</th>
+                  </tr>
+                </thead>
+                <tbody id="harbor-tasks-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>客户交付溯源台账（含独占锁状态）</h2>
               <search>
                 <form id="form-delivery-search" class="inline-search-form" action="/api/deliveries" method="GET">
                   <label for="dlv-filter-client" class="visually-hidden">按客户名称检索交付台账</label>

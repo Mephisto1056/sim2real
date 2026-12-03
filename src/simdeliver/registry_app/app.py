@@ -28,9 +28,23 @@ from pydantic import Field
 
 from simdeliver import __version__
 from simdeliver.config import get_settings
+from simdeliver.harbor import (
+    DifficultyTier,
+    ExclusivityConflictError,
+    ExclusivityScope,
+    RewardMode,
+    RolloutPurpose,
+    TaskArchetype,
+    export_harbor_repair_task,
+    export_harbor_scene_task,
+    ingest_harbor_rollout_runs,
+    list_harbor_profiles,
+    list_harbor_tasks,
+)
 from simdeliver.models.common import LifecycleStatus, StrictModel
 from simdeliver.models.manifest import Manifest
 from simdeliver.models.quality_report import QualityReport
+from simdeliver.models.scene_manifest import ScenePlacement
 from simdeliver.models.schema_export import export_all_schemas
 from simdeliver.packager import export_custom_sample, list_client_profiles
 from simdeliver.registry_app.jobs import JobManager
@@ -65,6 +79,49 @@ class SampleExportRequest(StrictModel):
     client_name: str | None = None
     purpose: str = "POC售前测试"
     notes: str = ""
+
+
+class HarborRepairExportRequest(StrictModel):
+    """面向模型厂商导出单品/铰链 Harbor 大题包请求体。"""
+
+    asset_id: str = Field(min_length=1)
+    semver: str = Field(default="1.0.0", min_length=1)
+    archetype: TaskArchetype = "ASSET_REPAIR"
+    difficulty: DifficultyTier = "MEDIUM"
+    reward_mode: RewardMode = "dense"
+    seed: int = 42
+    client_name: str | None = None
+    purpose: str = "模型厂商 Harbor 沙箱打样"
+    exclusivity_scope: ExclusivityScope = "PUBLIC_POC"
+    include_trajectories: bool = False
+    run_preflight: bool = True
+    notes: str = ""
+
+
+class HarborSceneExportRequest(StrictModel):
+    """面向世界模型/空间智能团队导出多资产场景 Harbor 大题包请求体。"""
+
+    scene_id: str = Field(min_length=1)
+    required_placements: list[ScenePlacement] = Field(min_length=1)
+    distractor_refs: list[str] = Field(default_factory=list)
+    difficulty: DifficultyTier = "HARD"
+    reward_mode: RewardMode = "dense"
+    client_name: str | None = None
+    purpose: str = "空间智能场景合成大题打样"
+    exclusivity_scope: ExclusivityScope = "PUBLIC_POC"
+    include_trajectories: bool = False
+    run_preflight: bool = True
+    notes: str = ""
+
+
+class HarborIngestRunsRequest(StrictModel):
+    """Harbor 沙箱结果与轨迹回流请求体。"""
+
+    jobs_dir: str = Field(min_length=1)
+    run_purpose: RolloutPurpose = "MODEL_PROFILING"
+    agent_id: str = "harbor_cli_agent"
+    model_name: str = "unknown_model"
+    reingest_repaired_assets: bool = True
 
 
 def create_app(
@@ -234,6 +291,85 @@ def _register_warehouse_routes(app: FastAPI, svc: WarehouseService) -> None:
         delivery_id: str | None = None,
     ) -> list[dict[str, Any]]:
         return svc.list_deliveries(client_name=client_name or None, delivery_id=delivery_id or None)
+
+    @app.get("/api/harbor/profiles")
+    def get_harbor_profiles() -> list[dict[str, Any]]:
+        return list_harbor_profiles()
+
+    @app.get("/api/harbor/tasks")
+    def get_harbor_tasks_api(
+        archetype: str | None = None,
+        frontier_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        return list_harbor_tasks(svc, archetype=archetype or None, frontier_only=frontier_only)
+
+    @app.post("/api/harbor/export-repair")
+    def create_harbor_repair_export(body: HarborRepairExportRequest) -> dict[str, Any]:
+        try:
+            res = export_harbor_repair_task(
+                warehouse=svc,
+                asset_id=body.asset_id,
+                semver=body.semver,
+                difficulty=body.difficulty,
+                reward_mode=body.reward_mode,
+                archetype=body.archetype,
+                seed=body.seed,
+                client_name=body.client_name or None,
+                purpose=body.purpose,
+                exclusivity_scope=body.exclusivity_scope,
+                include_trajectories=body.include_trajectories,
+                run_preflight=body.run_preflight,
+                notes=body.notes,
+            )
+            return res.model_dump(mode="json")
+        except ExclusivityConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/harbor/export-scene")
+    def create_harbor_scene_export(body: HarborSceneExportRequest) -> dict[str, Any]:
+        try:
+            res = export_harbor_scene_task(
+                warehouse=svc,
+                scene_id=body.scene_id,
+                required_placements=body.required_placements,
+                distractor_refs=body.distractor_refs,
+                difficulty=body.difficulty,
+                reward_mode=body.reward_mode,
+                client_name=body.client_name or None,
+                purpose=body.purpose,
+                exclusivity_scope=body.exclusivity_scope,
+                include_trajectories=body.include_trajectories,
+                run_preflight=body.run_preflight,
+                notes=body.notes,
+            )
+            return res.model_dump(mode="json")
+        except ExclusivityConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/harbor/ingest-runs")
+    def trigger_harbor_runs_ingest(body: HarborIngestRunsRequest) -> dict[str, Any]:
+        try:
+            summary = ingest_harbor_rollout_runs(
+                warehouse=svc,
+                jobs_dir=Path(body.jobs_dir),
+                run_purpose=body.run_purpose,
+                default_agent_id=body.agent_id,
+                default_model_name=body.model_name,
+                reingest_repaired_assets=body.reingest_repaired_assets,
+            )
+            return summary.model_dump(mode="json")
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _serve_version_preview(svc: WarehouseService, asset_id: str, semver: str, view: str) -> Response:
